@@ -1,553 +1,454 @@
 """
-Student Models - Pydantic Models for Student Management
+Student Models - Pydantic models for student-facing operations
 
-This module defines data models for student information including:
-- Student metadata
-- Registration data
-- Performance tracking
+This module defines all data models for student API endpoints:
+- Result viewing with scores and feedback
+- Answer detail responses
+- Performance history tracking
+- Peer comparison data
+- Improvement suggestions
 
-These models are used for:
-1. Student registration (manual or auto-extracted from submissions)
-2. Student information retrieval
-3. Performance analytics
+Why separate student models?
+- Students see different data than teachers
+- Need to hide teacher-review-in-progress data
+- Focus on feedback and learning, not evaluation process
+- Simpler, student-friendly structure
 
-Why separate Student model?
-- Students exist independently of submissions
-- Same student can have multiple submissions across tests
-- Enables student performance tracking over time
-- Normalization: Store student info once, reference by ID
-
-Collection in MongoDB: 'students'
+Author: AI Assessment System
+Date: December 22, 2025
 """
 
-from pydantic import BaseModel, Field, validator, EmailStr
-from typing import Optional
+from typing import List, Dict, Any, Optional
 from datetime import datetime
-import re
+from enum import Enum
+from pydantic import BaseModel, Field, ConfigDict
 
 
 # ============================================================================
-# Student Creation/Update Models (API Request)
-# ============================================================================
-
-class StudentCreate(BaseModel):
-    """
-    Model for creating/registering a new student
-    
-    Used when:
-    1. Teacher manually registers students
-    2. Auto-registration from first submission
-    
-    Attributes:
-        name: Student's full name
-        roll_number: Unique roll number (within institution)
-        class_section: Class and section (e.g., "10-A", "12-Science")
-        email: Optional student email
-        phone: Optional contact number
-    """
-    name: str = Field(
-        ...,
-        description="Student's full name",
-        min_length=1,
-        max_length=200
-    )
-    roll_number: str = Field(
-        ...,
-        description="Unique roll number",
-        min_length=1,
-        max_length=50
-    )
-    class_section: str = Field(
-        ...,
-        description="Class and section (e.g., '10-A')",
-        min_length=1,
-        max_length=50
-    )
-    email: Optional[EmailStr] = Field(
-        None,
-        description="Student's email address"
-    )
-    phone: Optional[str] = Field(
-        None,
-        description="Contact number",
-        max_length=20
-    )
-    
-    @validator('name')
-    def name_must_not_be_empty(cls, v):
-        """Ensure name is not just whitespace"""
-        if not v or not v.strip():
-            raise ValueError('Name cannot be empty or whitespace')
-        return v.strip()
-    
-    @validator('roll_number')
-    def roll_number_format(cls, v):
-        """
-        Validate roll number format
-        
-        Roll numbers should be alphanumeric (letters and numbers).
-        Remove leading/trailing whitespace.
-        """
-        if not v or not v.strip():
-            raise ValueError('Roll number cannot be empty')
-        
-        cleaned = v.strip()
-        
-        # Allow alphanumeric, hyphens, and underscores
-        if not re.match(r'^[A-Za-z0-9_-]+$', cleaned):
-            raise ValueError(
-                'Roll number should contain only letters, numbers, '
-                'hyphens, and underscores'
-            )
-        
-        return cleaned.upper()  # Standardize to uppercase
-    
-    @validator('class_section')
-    def class_section_must_not_be_empty(cls, v):
-        """Ensure class/section is not just whitespace"""
-        if not v or not v.strip():
-            raise ValueError('Class/section cannot be empty')
-        return v.strip()
-    
-    @validator('phone')
-    def phone_format(cls, v):
-        """
-        Basic phone number validation
-        
-        Removes spaces and special characters except + and -
-        """
-        if v is None:
-            return v
-        
-        # Remove spaces
-        cleaned = v.strip().replace(' ', '')
-        
-        # Allow numbers, +, and -
-        if not re.match(r'^[\d+()-]+$', cleaned):
-            raise ValueError(
-                'Phone number should contain only digits, +, -, (, )'
-            )
-        
-        return cleaned
-    
-    class Config:
-        """Pydantic configuration"""
-        json_schema_extra = {
-            "example": {
-                "name": "Rahul Sharma",
-                "roll_number": "2024-10-A-15",
-                "class_section": "10-A",
-                "email": "rahul.sharma@school.edu",
-                "phone": "+91-9876543210"
-            }
-        }
-
-
-class StudentUpdate(BaseModel):
-    """
-    Model for updating student information
-    
-    All fields are optional - only provided fields will be updated.
-    Roll number typically shouldn't change, but included for flexibility.
-    """
-    name: Optional[str] = Field(
-        None,
-        description="Student's full name",
-        min_length=1,
-        max_length=200
-    )
-    roll_number: Optional[str] = Field(
-        None,
-        description="Unique roll number",
-        min_length=1,
-        max_length=50
-    )
-    class_section: Optional[str] = Field(
-        None,
-        description="Class and section",
-        min_length=1,
-        max_length=50
-    )
-    email: Optional[EmailStr] = Field(
-        None,
-        description="Student's email address"
-    )
-    phone: Optional[str] = Field(
-        None,
-        description="Contact number",
-        max_length=20
-    )
-    
-    @validator('name')
-    def name_must_not_be_empty(cls, v):
-        """Ensure name is not just whitespace if provided"""
-        if v is not None and (not v or not v.strip()):
-            raise ValueError('Name cannot be empty or whitespace')
-        return v.strip() if v else v
-    
-    @validator('roll_number')
-    def roll_number_format(cls, v):
-        """Validate roll number format if provided"""
-        if v is None:
-            return v
-        
-        if not v or not v.strip():
-            raise ValueError('Roll number cannot be empty')
-        
-        cleaned = v.strip()
-        
-        if not re.match(r'^[A-Za-z0-9_-]+$', cleaned):
-            raise ValueError(
-                'Roll number should contain only letters, numbers, '
-                'hyphens, and underscores'
-            )
-        
-        return cleaned.upper()
-
-
-# ============================================================================
-# Student Response Models (API Response)
-# ============================================================================
-
-class StudentResponse(BaseModel):
-    """
-    Complete student information (API response)
-    
-    Returned when fetching student details.
-    Includes all metadata and registration info.
-    
-    Attributes:
-        student_id: Unique student identifier (generated)
-        name: Student's full name
-        roll_number: Roll number
-        class_section: Class and section
-        email: Email address (if available)
-        phone: Contact number (if available)
-        created_at: When student was registered
-        total_submissions: Number of submissions made
-        average_score: Average score across all tests (if any)
-    """
-    student_id: str = Field(
-        ...,
-        description="Unique student identifier"
-    )
-    name: str = Field(
-        ...,
-        description="Student's full name"
-    )
-    roll_number: str = Field(
-        ...,
-        description="Unique roll number"
-    )
-    class_section: str = Field(
-        ...,
-        description="Class and section"
-    )
-    email: Optional[str] = Field(
-        None,
-        description="Email address"
-    )
-    phone: Optional[str] = Field(
-        None,
-        description="Contact number"
-    )
-    created_at: datetime = Field(
-        ...,
-        description="Registration timestamp"
-    )
-    total_submissions: int = Field(
-        0,
-        description="Total number of submissions",
-        ge=0
-    )
-    average_score: Optional[float] = Field(
-        None,
-        description="Average score percentage across all tests"
-    )
-    
-    class Config:
-        """Pydantic configuration"""
-        json_schema_extra = {
-            "example": {
-                "student_id": "student_64a1b2c3d4e5f6",
-                "name": "Rahul Sharma",
-                "roll_number": "2024-10-A-15",
-                "class_section": "10-A",
-                "email": "rahul.sharma@school.edu",
-                "phone": "+91-9876543210",
-                "created_at": "2025-12-01T10:00:00",
-                "total_submissions": 5,
-                "average_score": 78.5
-            }
-        }
-
-
-class StudentSummary(BaseModel):
-    """
-    Brief student information (for lists)
-    
-    Used when returning multiple students.
-    Contains only essential identification info.
-    """
-    student_id: str = Field(..., description="Unique student identifier")
-    name: str = Field(..., description="Student's full name")
-    roll_number: str = Field(..., description="Roll number")
-    class_section: str = Field(..., description="Class and section")
-    
-    class Config:
-        """Pydantic configuration"""
-        json_schema_extra = {
-            "example": {
-                "student_id": "student_64a1b2c3d4e5f6",
-                "name": "Rahul Sharma",
-                "roll_number": "2024-10-A-15",
-                "class_section": "10-A"
-            }
-        }
-
-
-# ============================================================================
-# Student Metadata Extraction (from submission)
+# Metadata Extraction Models (used by services)
 # ============================================================================
 
 class ExtractedStudentMetadata(BaseModel):
     """
-    Student information extracted from handwritten submission
+    Metadata extracted from student answer sheet using GPT-4 Vision
     
-    GPT-4 Vision extracts this from the first page of student's answer sheet.
-    Used for auto-registration if student doesn't exist.
-    
-    Attributes:
-        name: Extracted student name (null if not found)
-        roll_number: Extracted roll number (null if not found)
-        class_section: Extracted class/section (null if not found)
-        date: Extracted date if visible (null if not found)
-        confidence: Extraction confidence (high/medium/low)
+    Used during submission processing to identify student
     """
-    name: Optional[str] = Field(
-        None,
-        description="Extracted student name"
-    )
-    roll_number: Optional[str] = Field(
-        None,
-        description="Extracted roll number"
-    )
-    class_section: Optional[str] = Field(
-        None,
-        description="Extracted class/section"
-    )
-    date: Optional[str] = Field(
-        None,
-        description="Extracted date from answer sheet"
-    )
-    confidence: str = Field(
-        "unknown",
-        description="Extraction confidence level"
-    )
+    name: Optional[str] = None
+    roll_number: Optional[str] = None
+    class_section: Optional[str] = None
+    date: Optional[str] = None
+    confidence: str = "unknown"  # high, medium, low, unknown
     
-    @validator('roll_number')
-    def standardize_roll_number(cls, v):
-        """Standardize extracted roll number to uppercase"""
-        return v.upper() if v else v
-    
-    def is_complete(self) -> bool:
-        """
-        Check if all essential fields are extracted
-        
-        Returns:
-            bool: True if name, roll_number, and class_section are present
-        """
-        return bool(self.name and self.roll_number and self.class_section)
-    
-    class Config:
-        """Pydantic configuration"""
-        json_schema_extra = {
+    model_config = ConfigDict(json_schema_extra={
             "example": {
                 "name": "Rahul Sharma",
-                "roll_number": "2024-10-A-15",
-                "class_section": "10-A",
-                "date": "2025-12-21",
+                "roll_number": "001",
+                "class_section": "5A",
+                "date": "2025-12-22",
+                "confidence": "high"
+            }
+        })
+
+
+# ============================================================================
+# Enums
+# ============================================================================
+
+class TestStatus(str, Enum):
+    """Status of test for student"""
+    PASS = "pass"
+    FAIL = "fail"
+    PENDING = "pending"
+
+
+class PerformanceLevel(str, Enum):
+    """Student performance level"""
+    EXCELLENT = "excellent"          # >90%
+    ABOVE_AVERAGE = "above_average"  # 75-90%
+    AVERAGE = "average"              # 50-75%
+    BELOW_AVERAGE = "below_average"  # 35-50%
+    NEEDS_IMPROVEMENT = "needs_improvement"  # <35%
+
+
+class TrendDirection(str, Enum):
+    """Performance trend"""
+    IMPROVING = "improving"
+    STABLE = "stable"
+    DECLINING = "declining"
+    INSUFFICIENT_DATA = "insufficient_data"
+
+
+# ============================================================================
+# Answer Detail Models
+# ============================================================================
+
+class AnswerFeedback(BaseModel):
+    """
+    Feedback for a single answer
+    
+    Student-friendly view of their answer with constructive feedback
+    """
+    model_config = ConfigDict(
+        protected_namespaces=(),
+        json_schema_extra={
+            "example": {
+                "question_number": 1,
+                "question_text": "What is photosynthesis?",
+                "max_marks": 10.0,
+                "student_answer": "Process by which plants make food from sunlight",
+                "score": 8.5,
+                "feedback": "Good explanation! You covered the main concept.",
+                "key_points_matched": ["sunlight", "food production"],
+                "key_points_missed": ["chlorophyll", "carbon dioxide"],
+                "model_answer": "Photosynthesis is the process...",
                 "confidence": "high"
             }
         }
+    )
+    
+    question_number: int
+    question_text: str
+    max_marks: float
+    
+    # Student's response
+    student_answer: str
+    
+    # Evaluation
+    score: float  # Final score (teacher override if exists, else AI)
+    feedback: str  # Justification/comment
+    
+    # Learning aids
+    key_points_matched: List[str] = Field(default_factory=list)
+    key_points_missed: List[str] = Field(default_factory=list)
+    model_answer: Optional[str] = None  # Show model answer for learning
+    
+    # Quality indicators
+    confidence: str = "medium"  # high, medium, low
 
 
 # ============================================================================
-# Student Search/Filter Models
+# Test Result Models
 # ============================================================================
 
-class StudentSearchParams(BaseModel):
+class StudentTestResult(BaseModel):
     """
-    Parameters for searching/filtering students
+    Complete test result for a student
     
-    Used for finding students by various criteria.
-    All fields optional - combines filters with AND logic.
+    Shows all answers with feedback, total score, and status
     """
-    name: Optional[str] = Field(
-        None,
-        description="Search by name (partial match)"
-    )
-    roll_number: Optional[str] = Field(
-        None,
-        description="Search by roll number (exact match)"
-    )
-    class_section: Optional[str] = Field(
-        None,
-        description="Filter by class/section"
-    )
-    limit: int = Field(
-        50,
-        description="Maximum results to return",
-        ge=1,
-        le=1000
-    )
-    offset: int = Field(
-        0,
-        description="Results to skip (for pagination)",
-        ge=0
-    )
+    # Test identification
+    test_id: str
+    test_name: str
+    subject: Optional[str] = None
+    class_section: Optional[str] = None
     
-    class Config:
-        """Pydantic configuration"""
-        json_schema_extra = {
+    # Student identification
+    student_id: str
+    student_name: str
+    roll_number: str
+    
+    # Submission metadata
+    submission_id: str
+    submission_date: Optional[str] = None
+    evaluation_date: Optional[str] = None
+    
+    # Scores
+    total_score: float
+    max_marks: float
+    percentage: float
+    status: TestStatus
+    
+    # Detailed feedback
+    answers: List[AnswerFeedback]
+    
+    # Overall feedback (if teacher provided)
+    teacher_comment: Optional[str] = None
+    
+    model_config = ConfigDict(json_schema_extra={
             "example": {
-                "class_section": "10-A",
-                "limit": 50,
-                "offset": 0
+                "test_id": "test_class5_science_2024",
+                "test_name": "Science Mid-Term",
+                "subject": "Science",
+                "class_section": "5A",
+                "student_id": "student_001",
+                "student_name": "Rahul Sharma",
+                "roll_number": "001",
+                "submission_id": "sub_12345",
+                "submission_date": "2025-12-22T10:30:00Z",
+                "evaluation_date": "2025-12-22T11:00:00Z",
+                "total_score": 85.0,
+                "max_marks": 100.0,
+                "percentage": 85.0,
+                "status": "pass",
+                "answers": [],
+                "teacher_comment": "Excellent work overall!"
             }
-        }
+        })
 
 
 # ============================================================================
-# Student Bulk Operations
+# Performance History Models
 # ============================================================================
 
-class StudentBulkCreate(BaseModel):
+class TestSummary(BaseModel):
     """
-    Model for bulk student registration
-    
-    Used when teacher uploads a CSV/Excel file with student list.
+    Summary of a single test in history
     """
-    students: list[StudentCreate] = Field(
-        ...,
-        description="List of students to register",
-        min_items=1,
-        max_items=1000  # Prevent abuse
-    )
+    test_id: str
+    test_name: str
+    subject: Optional[str] = None
+    date: str
+    score: float
+    max_marks: float
+    percentage: float
+    status: TestStatus
+    rank: Optional[int] = None  # Class rank if available
+
+
+class PerformanceHistory(BaseModel):
+    """
+    Student's performance history across multiple tests
+    """
+    student_id: str
+    student_name: str
+    roll_number: str
+    class_section: str
     
-    @validator('students')
-    def check_duplicate_roll_numbers(cls, v):
-        """
-        Ensure no duplicate roll numbers in the batch
-        
-        Prevents accidental duplicates in bulk upload.
-        """
-        roll_numbers = [student.roll_number for student in v]
-        if len(roll_numbers) != len(set(roll_numbers)):
-            raise ValueError('Duplicate roll numbers found in batch')
-        return v
+    # Overall statistics
+    tests_taken: int
+    average_percentage: float
+    highest_percentage: float
+    lowest_percentage: float
+    trend: TrendDirection
     
-    class Config:
-        """Pydantic configuration"""
-        json_schema_extra = {
+    # Recent tests
+    recent_tests: List[TestSummary]
+    
+    # Performance breakdown
+    performance_level: PerformanceLevel
+    
+    model_config = ConfigDict(json_schema_extra={
             "example": {
-                "students": [
-                    {
-                        "name": "Rahul Sharma",
-                        "roll_number": "2024-10-A-15",
-                        "class_section": "10-A"
-                    },
-                    {
-                        "name": "Priya Singh",
-                        "roll_number": "2024-10-A-16",
-                        "class_section": "10-A"
-                    }
-                ]
+                "student_id": "student_001",
+                "student_name": "Rahul Sharma",
+                "roll_number": "001",
+                "class_section": "5A",
+                "tests_taken": 5,
+                "average_percentage": 78.5,
+                "highest_percentage": 92.0,
+                "lowest_percentage": 65.0,
+                "trend": "improving",
+                "recent_tests": [],
+                "performance_level": "above_average"
             }
-        }
+        })
 
 
-class StudentBulkResponse(BaseModel):
+# ============================================================================
+# Peer Comparison Models
+# ============================================================================
+
+class PeerComparison(BaseModel):
     """
-    Response after bulk student registration
+    Anonymous comparison with class performance
     
-    Reports success/failure for each student in the batch.
+    Shows how student performed relative to peers without revealing names
     """
-    total: int = Field(..., description="Total students in request")
-    successful: int = Field(..., description="Successfully registered")
-    failed: int = Field(..., description="Failed to register")
-    errors: list[dict] = Field(
-        default_factory=list,
-        description="List of errors for failed registrations"
-    )
-    student_ids: list[str] = Field(
-        default_factory=list,
-        description="IDs of successfully registered students"
+    # Student's performance
+    student_score: float
+    student_percentage: float
+    
+    # Class statistics (anonymous)
+    class_average: float
+    class_median: float
+    class_highest: float  # No name, just score
+    class_lowest: float
+    
+    # Relative performance
+    percentile: int  # Student's percentile rank (0-100)
+    performance_vs_class: PerformanceLevel  # above_average, average, etc.
+    
+    # Distribution (for visualization)
+    score_distribution: Dict[str, int] = Field(
+        default_factory=dict,
+        description="Score ranges and count in each"
     )
     
-    class Config:
-        """Pydantic configuration"""
-        json_schema_extra = {
+    # Context
+    total_students: int
+    
+    model_config = ConfigDict(json_schema_extra={
             "example": {
-                "total": 2,
-                "successful": 2,
-                "failed": 0,
-                "errors": [],
-                "student_ids": [
-                    "student_64a1b2c3d4e5f6",
-                    "student_64a1b2c3d4e5f7"
-                ]
+                "student_score": 85.0,
+                "student_percentage": 85.0,
+                "class_average": 72.5,
+                "class_median": 75.0,
+                "class_highest": 95.0,
+                "class_lowest": 45.0,
+                "percentile": 85,
+                "performance_vs_class": "above_average",
+                "score_distribution": {
+                    "90-100": 3,
+                    "80-89": 5,
+                    "70-79": 8,
+                    "60-69": 6,
+                    "below_60": 3
+                },
+                "total_students": 25
             }
-        }
+        })
 
 
 # ============================================================================
-# Notes on Student Model Design
+# Improvement Suggestion Models
 # ============================================================================
 
-"""
-Why these validations?
+class ImprovementTip(BaseModel):
+    """
+    Single improvement suggestion
+    """
+    category: str  # "concept_review", "practice_needed", "time_management", etc.
+    title: str
+    description: str
+    priority: str  # "high", "medium", "low"
+    
+    # Specific to this student
+    questions_affected: List[int] = Field(default_factory=list)
+    topics: List[str] = Field(default_factory=list)
+    
+    model_config = ConfigDict(json_schema_extra={
+            "example": {
+                "category": "concept_review",
+                "title": "Review Photosynthesis Process",
+                "description": "Focus on the role of chlorophyll and carbon dioxide in photosynthesis",
+                "priority": "high",
+                "questions_affected": [1, 3],
+                "topics": ["photosynthesis", "plant biology"]
+            }
+        })
 
-1. Roll Number Standardization:
-   - Converted to uppercase: "2024-10-a-15" → "2024-10-A-15"
-   - Prevents duplicate entries due to case differences
-   - Easier to search and match
 
-2. Name/Class Trimming:
-   - Removes leading/trailing whitespace
-   - Prevents "Rahul" vs "Rahul " duplicates
-   - Cleaner data storage
+class ImprovementSuggestions(BaseModel):
+    """
+    Personalized improvement suggestions for student
+    """
+    student_id: str
+    test_id: str
+    
+    # Overall assessment
+    overall_performance: PerformanceLevel
+    summary: str  # Brief overview
+    
+    # Specific suggestions
+    suggestions: List[ImprovementTip]
+    
+    # Strengths (positive reinforcement)
+    strengths: List[str] = Field(default_factory=list)
+    
+    # Areas needing work
+    weak_areas: List[str] = Field(default_factory=list)
+    
+    model_config = ConfigDict(json_schema_extra={
+            "example": {
+                "student_id": "student_001",
+                "test_id": "test_science_2024",
+                "overall_performance": "above_average",
+                "summary": "Good performance overall. Focus on detailed explanations.",
+                "suggestions": [],
+                "strengths": ["Clear writing", "Good understanding of basic concepts"],
+                "weak_areas": ["Detailed explanations", "Scientific terminology"]
+            }
+        })
 
-3. Phone Format:
-   - Flexible format (allows +, -, (), digits)
-   - Accommodates different country formats
-   - Basic validation without being too strict
 
-4. Email Validation:
-   - Uses EmailStr from Pydantic
-   - Ensures valid email format
-   - Optional field (not all students have email)
+# ============================================================================
+# Available Tests Models
+# ============================================================================
 
-Design Decisions:
+class AvailableTest(BaseModel):
+    """
+    Test available to student (completed or pending)
+    """
+    test_id: str
+    test_name: str
+    subject: Optional[str] = None
+    class_section: Optional[str] = None
+    
+    # Status for this student
+    is_completed: bool
+    submission_date: Optional[str] = None
+    score: Optional[float] = None
+    percentage: Optional[float] = None
+    
+    # Test metadata
+    total_marks: float
+    number_of_questions: int
+    
+    model_config = ConfigDict(json_schema_extra={
+            "example": {
+                "test_id": "test_science_2024",
+                "test_name": "Science Mid-Term",
+                "subject": "Science",
+                "class_section": "5A",
+                "is_completed": True,
+                "submission_date": "2025-12-22",
+                "score": 85.0,
+                "percentage": 85.0,
+                "total_marks": 100.0,
+                "number_of_questions": 10
+            }
+        })
 
-1. student_id vs roll_number:
-   - student_id: System-generated, globally unique
-   - roll_number: School-assigned, may change or have collisions
-   - Always use student_id for internal references
 
-2. Separate Create/Update/Response:
-   - Create: What teacher provides during registration
-   - Update: Partial updates (all fields optional)
-   - Response: Complete info including computed fields
+class AvailableTestsList(BaseModel):
+    """
+    List of all tests available to student
+    """
+    student_id: str
+    completed_tests: List[AvailableTest]
+    pending_tests: List[AvailableTest]
+    total_tests: int
+    
+    model_config = ConfigDict(json_schema_extra={
+            "example": {
+                "student_id": "student_001",
+                "completed_tests": [],
+                "pending_tests": [],
+                "total_tests": 5
+            }
+        })
 
-3. ExtractedStudentMetadata:
-   - Different from StudentCreate (no validation)
-   - May have null fields (extraction failed)
-   - Used for matching existing students or creating new ones
 
-4. Bulk Operations:
-   - Prevents duplicate roll numbers in same batch
-   - Limited to 1000 students per request (prevent abuse)
-   - Detailed error reporting per student
-"""
+# ============================================================================
+# Request Models (for endpoints that need body)
+# ============================================================================
 
+class StudentResultRequest(BaseModel):
+    """
+    Request to get student result
+    """
+    student_id: str
+    test_id: str
+    
+    model_config = ConfigDict(json_schema_extra={
+            "example": {
+                "student_id": "student_001",
+                "test_id": "test_science_2024"
+            }
+        })
+
+
+# ============================================================================
+# Response Wrappers (using common APIResponse pattern)
+# ============================================================================
+
+# Note: We'll use SuccessResponse from app.models.common for consistent API responses
+# These models will be the 'data' field in SuccessResponse
+
+# Example usage in routes:
+# return SuccessResponse(
+#     status=ResponseStatus.SUCCESS,
+#     message="Result retrieved successfully",
+#     data=StudentTestResult(...)
+# )

@@ -37,16 +37,11 @@ from app.models.test import (
     AnswerKeyUploadResponse,
 )
 
-# Student Models
+# Student Models (Phase 8 - student-facing API models)
+# Note: Most Phase 8 student models are imported directly in routes
+# Only ExtractedStudentMetadata is exported here for use by services
 from app.models.student import (
-    StudentCreate,
-    StudentUpdate,
-    StudentResponse,
-    StudentSummary,
     ExtractedStudentMetadata,
-    StudentSearchParams,
-    StudentBulkCreate,
-    StudentBulkResponse,
 )
 
 # Submission Models
@@ -111,15 +106,8 @@ __all__ = [
     "QuestionPaperUploadResponse",
     "AnswerKeyUploadResponse",
     
-    # Student Models
-    "StudentCreate",
-    "StudentUpdate",
-    "StudentResponse",
-    "StudentSummary",
-    "ExtractedStudentMetadata",
-    "StudentSearchParams",
-    "StudentBulkCreate",
-    "StudentBulkResponse",
+    # Student Models (Phase 8)
+    "ExtractedStudentMetadata",  # Used by metadata extraction service
     
     # Submission Models
     "ProcessingStatus",
