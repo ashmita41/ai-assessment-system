@@ -1,0 +1,64 @@
+# AI Assessment System - Python Dependencies
+# Created: December 21, 2025
+# Python Version: 3.10+
+
+# ============================================================================
+# Core Web Framework
+# ============================================================================
+fastapi==0.104.1          # Modern web framework with automatic API docs
+uvicorn[standard]==0.24.0 # ASGI server to run FastAPI application
+
+# ============================================================================
+# Database & Storage
+# ============================================================================
+pymongo==4.6.0            # MongoDB driver for Python
+boto3==1.34.0             # AWS SDK for S3 file storage
+botocore==1.34.0          # Low-level AWS SDK (boto3 dependency)
+
+# ============================================================================
+# AI & Machine Learning
+# ============================================================================
+openai>=1.54.0            # OpenAI API client for GPT-4 Vision (updated for httpx compatibility)
+
+# ============================================================================
+# File Processing
+# ============================================================================
+python-multipart==0.0.6   # Required for file upload support in FastAPI
+PyPDF2==3.0.1             # PDF file manipulation (split, extract pages)
+pdf2image==1.16.3         # Convert PDF pages to images
+Pillow==10.1.0            # Python Imaging Library (image processing)
+
+# ============================================================================
+# Configuration & Environment
+# ============================================================================
+python-dotenv==1.0.0      # Load environment variables from .env file
+pydantic==2.5.0           # Data validation using Python type hints
+pydantic-settings==2.1.0  # Settings management with Pydantic
+email-validator==2.1.0    # Email validation for Pydantic EmailStr fields
+
+# ============================================================================
+# Utilities
+# ============================================================================
+python-dateutil==2.8.2    # Date/time utilities
+typing-extensions==4.9.0  # Backport of typing features for older Python
+
+# ============================================================================
+# Development Tools (Optional - uncomment for development)
+# ============================================================================
+# pytest==7.4.3           # Testing framework
+# pytest-asyncio==0.21.1  # Async test support
+# black==23.12.0          # Code formatter
+# flake8==6.1.0           # Linting tool
+# mypy==1.7.1             # Static type checker
+
+# ============================================================================
+# Notes:
+# ============================================================================
+# - Install with: pip install -r requirements.txt
+# - For development: pip install -r requirements.txt
+# - pdf2image requires poppler-utils to be installed on system:
+#   * Ubuntu/Debian: sudo apt-get install poppler-utils
+#   * macOS: brew install poppler
+#   * Windows: Download from https://github.com/oschwartz10612/poppler-windows
+# ============================================================================
+

@@ -1,0 +1,162 @@
+# AI Assessment System - Git Ignore Rules
+# Specifies intentionally untracked files to ignore
+
+# ============================================================================
+# Python
+# ============================================================================
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+
+# ============================================================================
+# Environment & Configuration
+# ============================================================================
+.env                      # Environment variables (NEVER commit this!)
+.env.local
+.env.*.local
+*.env
+
+# Virtual environments
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# ============================================================================
+# IDEs & Editors
+# ============================================================================
+# VS Code
+.vscode/
+*.code-workspace
+
+# PyCharm
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# Vim
+*.swp
+*.swo
+*~
+
+# ============================================================================
+# Operating System
+# ============================================================================
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+
+# ============================================================================
+# Project Specific
+# ============================================================================
+# Logs
+logs/
+*.log
+log/
+
+# Temporary files
+temp/
+tmp/
+*.tmp
+
+# Uploaded files (if stored locally during development)
+uploads/
+downloads/
+
+# Database files (if using SQLite for testing)
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated documentation
+docs/_build/
+site/
+
+# ============================================================================
+# AWS & Cloud
+# ============================================================================
+# AWS credentials (NEVER commit these!)
+.aws/
+credentials
+config
+
+# ============================================================================
+# Dependencies (sometimes generated)
+# ============================================================================
+# pip
+pip-log.txt
+pip-delete-this-directory.txt
+
+# ============================================================================
+# Testing
+# ============================================================================
+.pytest_cache/
+.coverage
+htmlcov/
+
+# ============================================================================
+# Notes:
+# ============================================================================
+# This file ensures sensitive data and temporary files are never committed
+# to version control, protecting credentials and keeping the repository clean.
+# ============================================================================
+
