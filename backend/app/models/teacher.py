@@ -105,7 +105,10 @@ class ReviewQueueItem(BaseModel):
 
 class ReviewQueueResponse(BaseModel):
     """
-    Response for review queue endpoint
+    Response for evaluations endpoint (formerly review queue)
+    
+    Note: Keeping internal name as ReviewQueueResponse for backward compatibility,
+    but API endpoint is now /evaluations
     """
     total_items: int
     high_priority: int

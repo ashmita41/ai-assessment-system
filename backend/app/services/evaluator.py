@@ -237,7 +237,7 @@ class AnswerEvaluator:
         answers: List[Dict[str, Any]]
     ) -> BatchEvaluationResult:
         """
-        Evaluate multiple answers in batch
+        Evaluate multiple answers in batch - CONCURRENT for speed!
         
         Args:
             answers: List of dicts containing question details and student answers
@@ -248,49 +248,48 @@ class AnswerEvaluator:
         Returns:
             BatchEvaluationResult with all evaluations and summary statistics
             
-        Why batch processing:
-        - More efficient than individual calls
-        - Can track overall progress
-        - Provides aggregated statistics
-        - Better for large submissions
+        Why concurrent evaluation:
+        - Evaluates ALL questions simultaneously
+        - 5-10x faster than sequential
+        - Uses asyncio.gather for parallelism
+        - OpenAI API handles multiple concurrent requests
         """
+        import asyncio
+        
         print(f"\n{'='*70}")
-        print(f"🎯 Batch Evaluation Started")
+        print(f"🎯 Batch Evaluation Started (CONCURRENT)")
         print(f"{'='*70}")
         print(f"Total questions to evaluate: {len(answers)}")
+        print(f"⚡ Evaluating all {len(answers)} questions simultaneously...")
         
-        evaluations = []
-        total_ai_score = 0
-        total_max_marks = 0
-        needs_review_count = 0
-        total_confidence = 0
-        
-        # Evaluate each answer
-        for i, answer_data in enumerate(answers, 1):
-            print(f"\n📋 Question {i}/{len(answers)}")
-            
-            evaluation = await self.evaluate_answer(
+        # Create evaluation tasks for ALL questions at once
+        evaluation_tasks = [
+            self.evaluate_answer(
                 question_number=answer_data["question_number"],
                 question_text=answer_data["question_text"],
                 model_answer=answer_data["model_answer"],
                 student_answer=answer_data["student_answer"],
                 max_marks=answer_data["max_marks"]
             )
-            
-            evaluations.append(evaluation)
-            total_ai_score += evaluation.ai_score
-            total_max_marks += evaluation.max_marks
-            total_confidence += evaluation.ai_confidence
-            
-            if evaluation.needs_review:
-                needs_review_count += 1
+            for answer_data in answers
+        ]
+        
+        # Execute ALL evaluations concurrently
+        print(f"🚀 Firing {len(evaluation_tasks)} concurrent API calls to GPT-4...")
+        evaluations = await asyncio.gather(*evaluation_tasks)
+        print(f"✓ All {len(evaluations)} evaluations completed!")
         
         # Calculate statistics
+        total_ai_score = sum(e.ai_score for e in evaluations)
+        total_max_marks = sum(e.max_marks for e in evaluations)
+        total_confidence = sum(e.ai_confidence for e in evaluations)
+        needs_review_count = sum(1 for e in evaluations if e.needs_review)
+        
         percentage = (total_ai_score / total_max_marks * 100) if total_max_marks > 0 else 0
         average_confidence = total_confidence / len(answers) if answers else 0
         
         print(f"\n{'='*70}")
-        print(f"✅ Batch Evaluation Complete")
+        print(f"✅ Batch Evaluation Complete (CONCURRENT)")
         print(f"{'='*70}")
         print(f"Total Score: {total_ai_score:.1f}/{total_max_marks}")
         print(f"Percentage: {percentage:.1f}%")

@@ -302,13 +302,18 @@ async def global_exception_handler(request: Request, exc: Exception):
 # Register all API route modules
 
 # Import route modules
-from app.routes import upload, processing, teacher, student
+from app.routes import upload, processing, teacher, student, tests
 
 # Register routes with prefixes
 app.include_router(
     upload.router,
     prefix="/api/upload",
     tags=["Upload"]
+)
+
+app.include_router(
+    tests.router
+    # Note: tests.router already has prefix="/api/tests" defined
 )
 
 app.include_router(

@@ -128,16 +128,16 @@ class HandwritingExtractor:
             #   {"answer_number": 2, "extracted_text": "..."}
             # ]
         """
+        import asyncio
+        
         print(f"\n{'='*70}")
         print(f"✍️  Extracting Handwritten Answers ({len(page_urls)} pages)")
         print(f"{'='*70}")
+        print(f"⚡ Processing all {len(page_urls)} pages concurrently...")
         
-        all_answers = []
-        
-        # Process each page
-        for page_num, page_url in enumerate(page_urls, 1):
-            print(f"\n✍️  Processing page {page_num}/{len(page_urls)}")
-            
+        # Helper function to process a single page
+        async def process_page(page_num: int, page_url: str):
+            """Process a single page and return answers"""
             try:
                 # Analyze page with GPT-4 Vision
                 result = await self.gpt_service.analyze_image(
@@ -148,32 +148,47 @@ class HandwritingExtractor:
                 
                 if not result.get("success"):
                     print(f"⚠️  Failed to extract from page {page_num}: {result.get('error')}")
-                    continue
+                    return []
                 
                 # Extract answers from response
                 page_answers = result.get("data", [])
                 
                 if not isinstance(page_answers, list):
                     print(f"⚠️  Invalid response format for page {page_num}")
-                    continue
+                    return []
                 
-                print(f"✓ Found {len(page_answers)} answers on page {page_num}")
+                print(f"✓ Page {page_num}: Found {len(page_answers)} answers")
                 
                 # Add page reference to each answer
                 for answer in page_answers:
                     answer["source_page"] = page_num
                 
-                # Add to all answers
-                all_answers.extend(page_answers)
-                
                 # Log extracted answers (preview)
                 for ans in page_answers:
                     text_preview = ans.get('extracted_text', '')[:80].replace('\n', ' ')
-                    print(f"  Ans {ans.get('answer_number')}: {text_preview}...")
+                    print(f"  Page {page_num} Ans {ans.get('answer_number')}: {text_preview}...")
+                
+                return page_answers
                 
             except Exception as e:
                 print(f"✗ Error processing page {page_num}: {e}")
-                continue
+                return []
+        
+        # Process all pages concurrently
+        page_tasks = [
+            process_page(page_num, page_url)
+            for page_num, page_url in enumerate(page_urls, 1)
+        ]
+        
+        print(f"🚀 Firing {len(page_tasks)} concurrent API calls for handwriting extraction...")
+        page_results = await asyncio.gather(*page_tasks)
+        
+        # Flatten results
+        all_answers = []
+        for page_answers in page_results:
+            all_answers.extend(page_answers)
+        
+        print(f"✓ All {len(page_urls)} pages processed concurrently!")
         
         # Merge answers that span multiple pages
         merged_answers = self._merge_continued_answers(all_answers)
@@ -201,12 +216,51 @@ class HandwritingExtractor:
         If the same answer number appears on multiple pages,
         concatenate the text.
         
+        SPECIAL CASE: If multiple pages have complete answer sets,
+        this likely means multiple students in one PDF. In that case,
+        only process the first student's answers and warn the user.
+        
         Args:
             answers: List of extracted answers
             
         Returns:
             List[Dict[str, Any]]: Merged answers
         """
+        # Check if this looks like a multi-student submission
+        pages_with_complete_set = {}
+        for answer in answers:
+            page_num = answer.get('source_page', 1)
+            if page_num not in pages_with_complete_set:
+                pages_with_complete_set[page_num] = []
+            pages_with_complete_set[page_num].append(answer)
+        
+        # If multiple pages have 5+ answers each, likely multi-student PDF
+        complete_pages = [
+            page_num for page_num, page_answers in pages_with_complete_set.items()
+            if len(page_answers) >= 5
+        ]
+        
+        if len(complete_pages) > 1:
+            print(f"\n{'='*70}")
+            print(f"⚠️  MULTI-STUDENT PDF DETECTED!")
+            print(f"{'='*70}")
+            print(f"Found {len(complete_pages)} pages with complete answer sets:")
+            for page_num in complete_pages:
+                ans_count = len(pages_with_complete_set[page_num])
+                print(f"  Page {page_num}: {ans_count} answers")
+            print(f"\n📋 Current Limitation:")
+            print(f"  Only the FIRST student (Page {complete_pages[0]}) will be processed.")
+            print(f"  Other students will be ignored.")
+            print(f"\n💡 Solution:")
+            print(f"  Please upload SEPARATE PDFs for each student.")
+            print(f"{'='*70}\n")
+            
+            # Return only first student's answers
+            first_page = complete_pages[0]
+            first_student_answers = pages_with_complete_set[first_page]
+            return sorted(first_student_answers, key=lambda x: x.get('answer_number', 0))
+        
+        # Original merging logic for single student
         # Group by answer number
         answer_groups = {}
         

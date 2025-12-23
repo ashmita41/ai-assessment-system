@@ -49,6 +49,15 @@ class ExtractedStudentMetadata(BaseModel):
                 "confidence": "high"
             }
         })
+    
+    def is_complete(self) -> bool:
+        """
+        Check if metadata has all required fields for student identification
+        
+        Returns:
+            bool: True if name, roll_number, and class_section are present
+        """
+        return bool(self.name and self.roll_number and self.class_section)
 
 
 # ============================================================================

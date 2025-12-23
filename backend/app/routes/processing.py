@@ -91,23 +91,42 @@ async def get_processing_status(submission_id: str):
     if not submission:
         raise HTTPException(status_code=404, detail="Submission not found")
     
-    status = submission.get("processing_status", ProcessingStatus.PENDING)
+    internal_status = submission.get("processing_status", ProcessingStatus.PENDING)
     message = submission.get("status_message", "")
     
+    # Map detailed internal statuses to API-friendly statuses
+    # Internal statuses: pending, processing, metadata_extracted, answers_extracted, aligned, evaluated, completed, failed
+    # API statuses: pending, processing, completed, failed, manual_review
+    status_mapping = {
+        ProcessingStatus.PENDING: "pending",
+        ProcessingStatus.PROCESSING: "processing",
+        ProcessingStatus.METADATA_EXTRACTED: "processing",  # Still processing
+        ProcessingStatus.ANSWERS_EXTRACTED: "processing",   # Still processing
+        ProcessingStatus.ALIGNED: "processing",              # Still processing
+        "evaluated": "processing",                           # Still processing
+        ProcessingStatus.COMPLETED: "completed",
+        ProcessingStatus.FAILED: "failed",
+    }
+    
+    # Get API-friendly status
+    api_status = status_mapping.get(internal_status, "processing")
+    
+    # Calculate progress based on internal status
     status_progress = {
         ProcessingStatus.PENDING: 0,
         ProcessingStatus.PROCESSING: 10,
         ProcessingStatus.METADATA_EXTRACTED: 40,
         ProcessingStatus.ANSWERS_EXTRACTED: 70,
         ProcessingStatus.ALIGNED: 90,
+        "evaluated": 95,
         ProcessingStatus.COMPLETED: 100,
         ProcessingStatus.FAILED: 0
     }
     
     return ProcessingStatusResponse(
         submission_id=submission_id,
-        status=status,
-        progress=status_progress.get(status, 0),
+        status=api_status,  # Use mapped API status
+        progress=status_progress.get(internal_status, 50),  # Use internal status for progress
         message=message,
         error_message=submission.get("error_message"),
         student_id=submission.get("student_id"),

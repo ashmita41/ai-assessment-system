@@ -234,21 +234,28 @@ class EvaluationPipeline:
             print(f"  ✓ Converted to {len(image_bytes_list)} images")
             
             # ================================================================
-            # Step 5: Upload Images to S3 (for record keeping)
+            # Step 5: Upload Images to S3 (for record keeping) - CONCURRENT
             # ================================================================
             print(f"\n☁️  Step 5: Uploading page images to S3...")
+            print(f"⚡ Uploading {len(image_bytes_list)} images concurrently...")
             
-            page_urls = []
-            for i, image_bytes in enumerate(image_bytes_list, 1):
-                image_url = await upload_file_to_s3(
+            import asyncio
+            
+            # Create upload tasks for ALL images simultaneously
+            upload_tasks = [
+                upload_file_to_s3(
                     image_bytes,
                     f"{submission_id}_page_{i}.png",
                     "extracted-pages",
                     "image/png"
                 )
-                page_urls.append(image_url)
+                for i, image_bytes in enumerate(image_bytes_list, 1)
+            ]
             
-            print(f"  ✓ Uploaded {len(page_urls)} page images")
+            # Upload ALL images concurrently
+            page_urls = await asyncio.gather(*upload_tasks)
+            
+            print(f"  ✓ Uploaded {len(page_urls)} page images (concurrent)")
             
             # Update submission with page URLs
             self.submissions_coll.update_one(
@@ -262,20 +269,150 @@ class EvaluationPipeline:
             )
             
             # ================================================================
-            # Step 6: Extract Student Metadata (First Page)
+            # Step 6: Extract Student Metadata from ALL Pages (Multi-Student Detection)
             # ================================================================
-            print(f"\n👤 Step 6: Extracting student metadata...")
+            print(f"\n👥 Step 6: Checking all {len(image_bytes_list)} pages for student metadata...")
             
-            # Convert first page to base64 for GPT-4 Vision
+            # Import required modules
+            import asyncio
             from app.services.gpt_vision_service import get_gpt_vision_service
             gpt_service = get_gpt_vision_service()
-            first_page_data_url = gpt_service.encode_image_to_data_url(
-                image_bytes_list[0],
-                "image/png"
-            )
             
-            # Extract metadata
-            metadata = await self.metadata_extractor.extract_metadata(first_page_data_url)
+            # Helper function to extract metadata from a single page
+            async def extract_page_metadata(page_num, image_bytes):
+                """Extract metadata from a single page"""
+                try:
+                    data_url = gpt_service.encode_image_to_data_url(image_bytes, "image/png")
+                    metadata = await self.metadata_extractor.extract_metadata(data_url)
+                    return (page_num, metadata)
+                except Exception as e:
+                    print(f"  ⚠️  Page {page_num}: Failed to extract metadata - {e}")
+                    return (page_num, None)
+            
+            # Extract metadata from ALL pages concurrently
+            metadata_tasks = [
+                extract_page_metadata(i+1, img)
+                for i, img in enumerate(image_bytes_list)
+            ]
+            
+            all_page_metadata = await asyncio.gather(*metadata_tasks)
+            
+            # Detect unique students by roll_number
+            unique_students = {}
+            for page_num, metadata in all_page_metadata:
+                if metadata and metadata.is_complete() and metadata.roll_number:
+                    roll_key = metadata.roll_number.upper()
+                    if roll_key not in unique_students:
+                        unique_students[roll_key] = {
+                            'metadata': metadata,
+                            'pages': []
+                        }
+                    unique_students[roll_key]['pages'].append(page_num)
+            
+            print(f"  ✓ Checked {len(image_bytes_list)} pages")
+            print(f"  ✓ Found {len(unique_students)} unique student(s):")
+            for roll, info in unique_students.items():
+                print(f"    - {info['metadata'].name} ({roll}): Pages {info['pages']}")
+            
+            # Handle multi-student PDF - Process each student separately
+            if len(unique_students) > 1:
+                print(f"\n{'='*70}")
+                print(f"📋 MULTI-STUDENT PDF DETECTED - Processing Each Student Separately")
+                print(f"{'='*70}")
+                print(f"Found {len(unique_students)} students in this submission:")
+                for roll, info in unique_students.items():
+                    pages_str = ', '.join(map(str, info['pages']))
+                    print(f"  👤 {info['metadata'].name} (Roll: {roll}) - Pages: {pages_str}")
+                print(f"{'='*70}\n")
+                
+                # Mark parent submission as multi-student
+                self.submissions_coll.update_one(
+                    {"submission_id": submission_id},
+                    {
+                        "$set": {
+                            "is_multi_student": True,
+                            "student_count": len(unique_students),
+                            "processing_status": "multi_student_processing",
+                            "updated_at": datetime.utcnow()
+                        }
+                    }
+                )
+                
+                # Process each student separately
+                child_results = []
+                for idx, (roll_key, student_info) in enumerate(unique_students.items(), 1):
+                    student_metadata = student_info['metadata']
+                    student_pages = student_info['pages']
+                    
+                    print(f"\n{'='*70}")
+                    print(f"🎓 Processing Student {idx}/{len(unique_students)}: {student_metadata.name} ({roll_key})")
+                    print(f"{'='*70}")
+                    print(f"  Pages assigned: {student_pages}")
+                    
+                    try:
+                        result = await self._process_single_student(
+                            parent_submission_id=submission_id,
+                            test_id=test_id,
+                            test=test,
+                            student_metadata=student_metadata,
+                            student_pages=student_pages,
+                            page_urls=page_urls,
+                            image_bytes_list=image_bytes_list
+                        )
+                        child_results.append(result)
+                        print(f"  ✅ Student {student_metadata.name} processed successfully!")
+                    except Exception as e:
+                        print(f"  ❌ Error processing {student_metadata.name}: {e}")
+                        child_results.append({
+                            "student": student_metadata.name,
+                            "roll_number": roll_key,
+                            "error": str(e)
+                        })
+                
+                # Update parent submission with all child results
+                child_submission_ids = [r.get('child_submission_id') for r in child_results if r.get('child_submission_id')]
+                
+                self.submissions_coll.update_one(
+                    {"submission_id": submission_id},
+                    {
+                        "$set": {
+                            "child_submissions": child_submission_ids,
+                            "processing_status": "completed",
+                            "processed_at": datetime.utcnow(),
+                            "status_message": f"Processed {len(child_submission_ids)} students successfully",
+                            "updated_at": datetime.utcnow()
+                        }
+                    }
+                )
+                
+                print(f"\n{'='*70}")
+                print(f"✅ Multi-Student Processing Complete!")
+                print(f"{'='*70}")
+                print(f"Total students processed: {len(child_results)}")
+                for result in child_results:
+                    if result.get('child_submission_id'):
+                        print(f"  ✓ {result['student_name']} - Score: {result['percentage']:.1f}%")
+                    else:
+                        print(f"  ✗ {result.get('student', 'Unknown')} - Error: {result.get('error', 'Unknown')}")
+                print(f"{'='*70}\n")
+                
+                return {
+                    "status": "multi_student_success",
+                    "parent_submission_id": submission_id,
+                    "student_count": len(unique_students),
+                    "child_results": child_results
+                }
+            
+            elif len(unique_students) == 0:
+                print(f"  ⚠️  No valid student metadata found on any page")
+                print(f"  ℹ️  Processing will continue with unknown student")
+                # Use metadata from first page even if incomplete
+                first_page_data_url = gpt_service.encode_image_to_data_url(image_bytes_list[0], "image/png")
+                metadata = await self.metadata_extractor.extract_metadata(first_page_data_url)
+            else:
+                # Single student detected - proceed normally
+                print(f"  ✓ Single student detected, proceeding with evaluation")
+                metadata = list(unique_students.values())[0]['metadata']
             
             print(f"  ✓ Metadata extracted")
             print(f"    Name: {metadata.name}")
@@ -655,6 +792,233 @@ class EvaluationPipeline:
                 "processing_time": processing_time,
                 "errors": errors + [error_message]
             }
+    
+    async def _process_single_student(
+        self,
+        parent_submission_id: str,
+        test_id: str,
+        test: Dict,
+        student_metadata,
+        student_pages: List[int],
+        page_urls: List[str],
+        image_bytes_list: List[bytes]
+    ) -> Dict[str, Any]:
+        """
+        Process a single student from a multi-student PDF
+        
+        Creates a child submission and processes only the pages belonging to this student.
+        
+        Args:
+            parent_submission_id: Original parent submission ID
+            test_id: Test ID
+            test: Test document from database
+            student_metadata: Extracted metadata for this student
+            student_pages: List of page numbers belonging to this student
+            page_urls: All page URLs from parent submission
+            image_bytes_list: All page images from parent submission
+            
+        Returns:
+            Dict with child submission ID, evaluation results, and score
+        """
+        import uuid
+        
+        # Create child submission ID
+        child_submission_id = f"sub_{str(uuid.uuid4().hex)[:24]}"
+        
+        # Get only this student's page URLs and images
+        student_page_urls = [page_urls[p-1] for p in student_pages]
+        student_image_bytes = [image_bytes_list[p-1] for p in student_pages]
+        
+        print(f"  Creating child submission: {child_submission_id}")
+        print(f"  Pages: {student_pages} ({len(student_pages)} pages)")
+        
+        # Find or create student record
+        student_id = None
+        if student_metadata.roll_number:
+            roll_upper = student_metadata.roll_number.upper()
+            student = self.students_coll.find_one({"roll_number": roll_upper})
+            
+            if student:
+                student_id = student["student_id"]
+                print(f"  ✓ Found existing student: {student_id}")
+            else:
+                student_id = str(uuid.uuid4())[:16]
+                new_student = {
+                    "student_id": student_id,
+                    "name": student_metadata.name or "Unknown",
+                    "roll_number": roll_upper,
+                    "class_section": student_metadata.class_section or "Unknown",
+                    "email": None,
+                    "phone": None,
+                    "created_at": datetime.utcnow(),
+                    "updated_at": datetime.utcnow(),
+                    "auto_registered": True,
+                    "registration_source": "multi_student_pdf"
+                }
+                self.students_coll.insert_one(new_student)
+                print(f"  ✓ Created new student: {student_id}")
+        
+        # Create child submission document
+        child_submission = {
+            "submission_id": child_submission_id,
+            "parent_submission_id": parent_submission_id,
+            "is_child_submission": True,
+            "test_id": test_id,
+            "student_id": student_id,
+            "extracted_pages": student_page_urls,
+            "assigned_pages": student_pages,
+            "processing_status": "processing",
+            "submission_timestamp": datetime.utcnow(),
+            "metadata": {
+                "name": student_metadata.name,
+                "roll_number": student_metadata.roll_number,
+                "class_section": student_metadata.class_section,
+                "confidence": student_metadata.confidence,
+                "page_count": len(student_pages)
+            },
+            "created_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow()
+        }
+        
+        self.submissions_coll.insert_one(child_submission)
+        print(f"  ✓ Child submission created: {child_submission_id}")
+        
+        # Extract handwritten answers from this student's pages only
+        print(f"  ✍️  Extracting handwritten answers from {len(student_page_urls)} pages...")
+        extraction_result = await self.handwriting_extractor.extract_answers(student_page_urls)
+        print(f"  ✓ Extracted {len(extraction_result)} answers")
+        
+        # Convert to ExtractedAnswer format (matching the dataclass in answer_aligner.py)
+        from app.services.answer_aligner import ExtractedAnswer
+        extracted_answers = [
+            ExtractedAnswer(
+                page_number=student_pages[0] if student_pages else 1,  # Use first page
+                answer_number=ans.get("answer_number", 0),
+                answer_text=ans.get("extracted_text", ""),
+                raw_label=f"Ans{ans.get('answer_number', 0)}",
+                confidence="medium"
+            )
+            for ans in extraction_result
+        ]
+        
+        # Align answers with questions
+        print(f"  🎯 Aligning answers with questions...")
+        aligned_answers = self.aligner.align_answers(extracted_answers, test.get("question_structure", []))
+        print(f"  ✓ Aligned {len(aligned_answers.aligned_answers)} answers")
+        
+        # Prepare evaluation data
+        evaluation_data = []
+        for ans in aligned_answers.aligned_answers:
+            question = next(
+                (q for q in test.get("question_structure", []) if q["q_num"] == ans.question_number),
+                None
+            )
+            model_answer = next(
+                (a for a in test.get("answer_key_data", []) if a["q_num"] == ans.question_number),
+                None
+            )
+            
+            if question and model_answer:
+                evaluation_data.append({
+                    "question_number": ans.question_number,
+                    "question_text": question.get("q_text", f"Question {ans.question_number}"),
+                    "model_answer": model_answer.get("model_answer", ""),
+                    "student_answer": ans.answer_text,
+                    "max_marks": question.get("max_marks", 2.0)
+                })
+        
+        # Evaluate answers
+        print(f"  🎯 Evaluating {len(evaluation_data)} answers with AI...")
+        evaluation_result = await self.evaluator.evaluate_batch(evaluation_data)
+        print(f"  ✓ Evaluation complete: {evaluation_result.total_ai_score:.1f}/{evaluation_result.total_max_marks}")
+        
+        # Route by confidence
+        routing_result = self.confidence_router.route_evaluations(evaluation_result.evaluations)
+        
+        # Detect cheating
+        cheating_result = await self.cheating_detector.detect_batch(evaluation_data)
+        
+        # Create evaluation document
+        evaluation_id = f"eval_{child_submission_id[4:]}"
+        evaluation_doc = {
+            "evaluation_id": evaluation_id,
+            "submission_id": child_submission_id,
+            "parent_submission_id": parent_submission_id,
+            "student_id": student_id,
+            "test_id": test_id,
+            "answer_evaluations": [
+                {
+                    "question_number": e.question_number,
+                    "question_text": e.question_text,
+                    "model_answer": e.model_answer,
+                    "student_answer": e.student_answer,
+                    "max_marks": e.max_marks,
+                    "ai_score": e.ai_score,
+                    "ai_justification": e.ai_justification,
+                    "key_points_matched": e.key_points_matched,
+                    "key_points_missed": e.key_points_missed,
+                    "ai_confidence": e.ai_confidence,
+                    "confidence_level": e.confidence_level,
+                    "needs_review": e.needs_review,
+                    "evaluated_at": e.evaluated_at,
+                    "evaluation_model": e.evaluation_model,
+                    "teacher_score": None,
+                    "teacher_comment": None,
+                    "teacher_reviewed_at": None,
+                    "final_score": e.final_score,
+                    "cheating_flags": next(
+                        (cd.flags for cd in cheating_result.detections if cd.question_number == e.question_number),
+                        []
+                    ),
+                    "cheating_risk": next(
+                        (cd.risk_level.value for cd in cheating_result.detections if cd.question_number == e.question_number),
+                        "none"
+                    )
+                }
+                for e in evaluation_result.evaluations
+            ],
+            "total_ai_score": evaluation_result.total_ai_score,
+            "total_final_score": evaluation_result.total_ai_score,
+            "total_max_marks": evaluation_result.total_max_marks,
+            "percentage": evaluation_result.percentage,
+            "evaluated_at": datetime.utcnow(),
+            "cheating_risk": cheating_result.overall_risk_level.value,
+            "flagged_answers": cheating_result.flagged_questions,
+            "low_confidence_count": evaluation_result.needs_review_count,
+            "needs_teacher_review": routing_result.requires_teacher_action
+        }
+        
+        self.evaluations_coll.insert_one(evaluation_doc)
+        print(f"  ✓ Evaluation saved: {evaluation_id}")
+        
+        # Update child submission
+        self.submissions_coll.update_one(
+            {"submission_id": child_submission_id},
+            {
+                "$set": {
+                    "processing_status": "completed",
+                    "processed_at": datetime.utcnow(),
+                    "ai_score": evaluation_result.total_ai_score,
+                    "evaluation_id": evaluation_id,
+                    "max_marks": evaluation_result.total_max_marks,
+                    "percentage": evaluation_result.percentage,
+                    "needs_review": routing_result.requires_teacher_action,
+                    "status_message": f"Completed - Score: {evaluation_result.percentage:.1f}%",
+                    "updated_at": datetime.utcnow()
+                }
+            }
+        )
+        
+        return {
+            "child_submission_id": child_submission_id,
+            "evaluation_id": evaluation_id,
+            "student_id": student_id,
+            "student_name": student_metadata.name,
+            "roll_number": student_metadata.roll_number,
+            "total_score": evaluation_result.total_ai_score,
+            "max_marks": evaluation_result.total_max_marks,
+            "percentage": evaluation_result.percentage
+        }
     
     def _update_submission_status(
         self,

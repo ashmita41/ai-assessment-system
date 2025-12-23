@@ -1,29 +1,40 @@
 """
 Upload API Routes
 
-This module defines API endpoints for file uploads:
+This module defines API endpoints for file uploads **and** upload-related
+retrieval endpoints.
+
+Upload endpoints:
 1. Upload question paper PDF
 2. Upload answer key PDF
 3. Upload student submission PDF (combined or individual)
+4. Validate PDF before upload
 
-These endpoints handle:
+These upload endpoints handle:
 - File validation (size, format, pages)
 - PDF to image conversion
 - S3 upload
 - Database record creation
 - Background processing triggers
 
-Why separate upload endpoints?
-- Different validation rules for each type
-- Different processing workflows
-- Better organization and maintainability
-- Clear API contract
+Retrieval endpoints (new):
+1. Get upload status for a specific test
+2. List tests with their upload status
+3. List submissions with optional filters
+
+Why retrieval endpoints?
+- Frontend needs to show:
+  * Which tests have question papers / answer keys uploaded
+  * How many submissions exist per test
+  * Basic submission information (status, timestamps)
+- Teacher dashboards can show pipeline progress without hitting
+  lower-level collections directly.
 
 Route Prefix: /api/upload
 """
 
-from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks, Form
-from typing import Optional
+from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks, Form, Query
+from typing import Optional, List, Dict, Any
 import uuid
 
 from app.config import get_settings
@@ -37,6 +48,8 @@ from app.models import (
     FileUploadMetadata,
 )
 from app.services.pdf_processor import get_pdf_processor
+from app.services.test_material_parser import get_test_material_parser
+from app.services.evaluation_pipeline import get_evaluation_pipeline
 from app.utils.s3_handler import upload_file_to_s3, get_content_type
 from datetime import datetime
 
@@ -48,6 +61,8 @@ from datetime import datetime
 router = APIRouter()
 settings = get_settings()
 pdf_processor = get_pdf_processor()
+test_material_parser = get_test_material_parser()
+evaluation_pipeline = get_evaluation_pipeline()
 
 
 # ============================================================================
@@ -206,14 +221,21 @@ async def upload_question_paper(
     
     print(f"✓ Updated test {test_id} with question paper URL")
     
-    # TODO: Trigger background processing to parse questions
-    # background_tasks.add_task(parse_question_paper, test_id, s3_url)
+    # Trigger background processing to parse questions
+    # This will extract question structure and calculate total marks
+    if background_tasks:
+        background_tasks.add_task(
+            test_material_parser.parse_question_paper,
+            test_id,
+            s3_url
+        )
+        print(f"✓ Background parsing task queued for test {test_id}")
     
     response_data = QuestionPaperUploadResponse(
         test_id=test_id,
         question_paper_s3_url=s3_url,
         status="uploaded",
-        message=f"Question paper uploaded successfully. {metadata['page_count']} pages detected."
+        message=f"Question paper uploaded successfully. {metadata['page_count']} pages detected. Parsing in progress..."
     )
     
     return APIResponse(
@@ -301,14 +323,21 @@ async def upload_answer_key(
     
     print(f"✓ Updated test {test_id} with answer key URL")
     
-    # TODO: Trigger background processing to parse answer key
-    # background_tasks.add_task(parse_answer_key, test_id, s3_url)
+    # Trigger background processing to parse answer key
+    # This will extract model answers for evaluation
+    if background_tasks:
+        background_tasks.add_task(
+            test_material_parser.parse_answer_key,
+            test_id,
+            s3_url
+        )
+        print(f"✓ Background parsing task queued for test {test_id}")
     
     response_data = AnswerKeyUploadResponse(
         test_id=test_id,
         answer_key_s3_url=s3_url,
         status="uploaded",
-        message=f"Answer key uploaded successfully. {metadata['page_count']} pages detected."
+        message=f"Answer key uploaded successfully. {metadata['page_count']} pages detected. Parsing in progress..."
     )
     
     return APIResponse(
@@ -390,16 +419,40 @@ async def upload_student_submission(
         )
     
     # Check if test has question paper and answer key
-    if not test.get("question_paper_s3_url"):
+    has_qp = test.get("question_paper_s3_url")
+    has_ak = test.get("answer_key_s3_url")
+    
+    if not has_qp:
         raise HTTPException(
             status_code=400,
             detail="Test must have a question paper before accepting submissions"
         )
     
-    if not test.get("answer_key_s3_url"):
+    if not has_ak:
         raise HTTPException(
             status_code=400,
             detail="Test must have an answer key before accepting submissions"
+        )
+    
+    # Check if question structure and answer key data are parsed
+    # If not, trigger parsing first
+    needs_qp_parsing = not test.get("question_structure")
+    needs_ak_parsing = not test.get("answer_key_data")
+    
+    if needs_qp_parsing and background_tasks:
+        print("  ⚠️  Question structure not parsed yet. Triggering parsing...")
+        background_tasks.add_task(
+            test_material_parser.parse_question_paper,
+            test_id,
+            has_qp
+        )
+    
+    if needs_ak_parsing and background_tasks:
+        print("  ⚠️  Answer key data not parsed yet. Triggering parsing...")
+        background_tasks.add_task(
+            test_material_parser.parse_answer_key,
+            test_id,
+            has_ak
         )
     
     # Validate and upload PDF
@@ -435,8 +488,17 @@ async def upload_student_submission(
     
     print(f"✓ Created submission record: {submission_id}")
     
-    # TODO: Trigger background processing
-    # background_tasks.add_task(process_submission, submission_id)
+    # Trigger background processing and evaluation
+    # This will:
+    # 1. Extract student answers from PDF
+    # 2. Evaluate with AI
+    # 3. Generate scores and analytics
+    if background_tasks:
+        background_tasks.add_task(
+            evaluation_pipeline.process_submission,
+            submission_id
+        )
+        print(f"✓ Background evaluation task queued for submission {submission_id}")
     
     response_data = BatchUploadResponse(
         batch_id=submission_id,
@@ -444,7 +506,7 @@ async def upload_student_submission(
         submission_ids=[submission_id],
         total_submissions=1,
         status="pending",
-        message=f"Submission uploaded successfully. {metadata['page_count']} pages detected. Processing will begin shortly."
+        message=f"Submission uploaded successfully. {metadata['page_count']} pages detected. Evaluation in progress..."
     )
     
     return APIResponse(
@@ -544,6 +606,249 @@ async def validate_pdf(
 
 
 # ============================================================================
+# Upload Retrieval Endpoints (NEW)
+# ============================================================================
+
+@router.get(
+    "/status/{test_id}",
+    response_model=APIResponse,
+    summary="Get Upload Status For Test",
+    description="""
+    Retrieve upload status for a given test:
+    - Whether question paper is uploaded
+    - Whether answer key is uploaded
+    - Submission statistics (counts per status)
+    """,
+    tags=["Upload"]
+)
+async def get_upload_status_for_test(test_id: str):
+    """
+    Get upload status for a specific test.
+    
+    This endpoint aggregates information from:
+    - `tests` collection (question paper / answer key URLs)
+    - `submissions` collection (submission counts per status)
+    """
+    tests_coll = get_collection(COLLECTION_TESTS)
+    submissions_coll = get_collection(COLLECTION_SUBMISSIONS)
+
+    test = tests_coll.find_one({"test_id": test_id})
+    if not test:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Test not found: {test_id}"
+        )
+
+    # Question paper / answer key status
+    qp_url = test.get("question_paper_s3_url")
+    ak_url = test.get("answer_key_s3_url")
+
+    question_paper_uploaded = bool(qp_url)
+    answer_key_uploaded = bool(ak_url)
+
+    # Basic metadata if available
+    qp_meta = test.get("question_paper_metadata", {}) or {}
+    ak_meta = test.get("answer_key_metadata", {}) or {}
+
+    # Submission statistics for this test
+    status_values = [
+        "pending",
+        "processing",
+        "completed",
+        "failed",
+        "manual_review",
+    ]
+    status_counts: Dict[str, int] = {}
+    total_submissions = 0
+    for status in status_values:
+        count = submissions_coll.count_documents(
+            {"test_id": test_id, "processing_status": status}
+        )
+        status_counts[status] = count
+        total_submissions += count
+
+    # Last submission timestamp (if any)
+    last_submission_doc = (
+        submissions_coll.find({"test_id": test_id})
+        .sort("submission_timestamp", -1)
+        .limit(1)
+    )
+    last_submission_at = None
+    for doc in last_submission_doc:
+        last_submission_at = doc.get("submission_timestamp")
+
+    data: Dict[str, Any] = {
+        "test_id": test_id,
+        "subject": test.get("subject"),
+        "test_name": test.get("test_name"),
+        "status": str(test.get("status", "")),
+        "question_paper": {
+            "uploaded": question_paper_uploaded,
+            "s3_url": qp_url,
+            "page_count": qp_meta.get("page_count"),
+            "metadata": qp_meta,
+        },
+        "answer_key": {
+            "uploaded": answer_key_uploaded,
+            "s3_url": ak_url,
+            "page_count": ak_meta.get("page_count"),
+            "metadata": ak_meta,
+        },
+        "submissions": {
+            "total": total_submissions,
+            "status_breakdown": status_counts,
+            "last_submission_at": last_submission_at,
+        },
+    }
+
+    return APIResponse(
+        status=ResponseStatus.SUCCESS,
+        message="Upload status retrieved",
+        data=data,
+    )
+
+
+@router.get(
+    "/tests",
+    response_model=APIResponse,
+    summary="List Tests With Upload Status",
+    description="""
+    List all tests with their upload status:
+    - Question paper uploaded?
+    - Answer key uploaded?
+    - Basic metadata (subject, name, timestamps)
+    
+    This is designed for teacher dashboards to quickly
+    see which tests are fully configured.
+    """,
+    tags=["Upload"]
+)
+async def list_tests_with_upload_status(
+    teacher_id: Optional[str] = Query(
+        None,
+        description="Filter by teacher_id (optional)",
+    )
+):
+    """
+    List tests with their upload status.
+    
+    Optional filter by `teacher_id`.
+    """
+    tests_coll = get_collection(COLLECTION_TESTS)
+
+    query: Dict[str, Any] = {}
+    if teacher_id:
+        query["teacher_id"] = teacher_id
+
+    cursor = tests_coll.find(query).sort("upload_timestamp", -1)
+
+    items: List[Dict[str, Any]] = []
+    for doc in cursor:
+        qp_url = doc.get("question_paper_s3_url")
+        ak_url = doc.get("answer_key_s3_url")
+
+        item = {
+            "test_id": doc.get("test_id"),
+            "teacher_id": doc.get("teacher_id"),
+            "subject": doc.get("subject"),
+            "test_name": doc.get("test_name"),
+            "status": str(doc.get("status", "")),
+            "question_paper_uploaded": bool(qp_url),
+            "answer_key_uploaded": bool(ak_url),
+            "question_paper_s3_url": qp_url,
+            "answer_key_s3_url": ak_url,
+            "upload_timestamp": doc.get("upload_timestamp"),
+            "updated_at": doc.get("updated_at"),
+        }
+        items.append(item)
+
+    return APIResponse(
+        status=ResponseStatus.SUCCESS,
+        message=f"Retrieved {len(items)} tests",
+        data={"items": items},
+    )
+
+
+@router.get(
+    "/submissions",
+    response_model=APIResponse,
+    summary="List Submissions",
+    description="""
+    List submission records with optional filters:
+    - By test_id
+    - By processing_status
+    
+    Designed for teacher dashboards to show uploaded
+    submissions and their processing status.
+    """,
+    tags=["Upload"]
+)
+async def list_submissions(
+    test_id: Optional[str] = Query(
+        None,
+        description="Filter by test_id (optional)",
+    ),
+    status: Optional[str] = Query(
+        None,
+        description="Filter by processing_status (pending, processing, completed, failed, manual_review)",
+    ),
+    limit: int = Query(
+        50,
+        ge=1,
+        le=200,
+        description="Maximum number of submissions to return",
+    ),
+    offset: int = Query(
+        0,
+        ge=0,
+        description="Pagination offset",
+    ),
+):
+    """
+    List submissions with optional filters.
+    """
+    submissions_coll = get_collection(COLLECTION_SUBMISSIONS)
+
+    query: Dict[str, Any] = {}
+    if test_id:
+        query["test_id"] = test_id
+    if status:
+        query["processing_status"] = status
+
+    cursor = (
+        submissions_coll.find(query)
+        .sort("submission_timestamp", -1)
+        .skip(offset)
+        .limit(limit)
+    )
+
+    items: List[Dict[str, Any]] = []
+    for doc in cursor:
+        metadata = doc.get("metadata", {}) or {}
+        item = {
+            "submission_id": doc.get("submission_id"),
+            "test_id": doc.get("test_id"),
+            "student_id": doc.get("student_id"),
+            "processing_status": doc.get("processing_status"),
+            "submission_timestamp": doc.get("submission_timestamp"),
+            "processed_at": doc.get("processed_at"),
+            "combined_pdf_s3_url": doc.get("combined_pdf_s3_url"),
+            "page_count": metadata.get("page_count"),
+            "file_size_mb": metadata.get("file_size_mb"),
+            "notes": doc.get("notes"),
+        }
+        items.append(item)
+
+    total = submissions_coll.count_documents(query)
+
+    return APIResponse(
+        status=ResponseStatus.SUCCESS,
+        message=f"Retrieved {len(items)} submissions",
+        data={"items": items, "total": total, "limit": limit, "offset": offset},
+    )
+
+
+# ============================================================================
 # Notes on Upload Routes Design
 # ============================================================================
 
@@ -578,6 +883,13 @@ Design Decisions:
    - No need to download file to check pages
    - Useful for debugging
    - Can show in UI
+
+6. Why add retrieval endpoints here?
+   - Frontend often needs upload-centric views:
+     * Has this test been fully configured?
+     * How many submissions are uploaded for this test?
+   - Keeping upload-related reads close to upload writes
+     makes the module cohesive and easier to reason about.
 
 Error Handling:
 

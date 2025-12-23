@@ -39,22 +39,259 @@ print("✓ Teacher API routes registered")
 
 
 # ============================================================================
-# Review Queue Endpoints
+# Evaluations Endpoints (formerly Review Queue)
 # ============================================================================
 
-@router.get("/review-queue", response_model=SuccessResponse)
-async def get_review_queue(
+@router.get("/evaluation-results/{submission_id}", response_model=SuccessResponse)
+async def get_evaluation_results(submission_id: str):
+    """
+    Get evaluation results for a specific submission
+    
+    Returns complete evaluation data including:
+    - All answer evaluations
+    - Flagged answers that need review
+    - Total scores and percentages
+    - Cheating risk assessment
+    - Student metadata (name, roll number, class)
+    """
+    try:
+        from app.database import get_collection
+        from app.schemas.db_schemas import COLLECTION_EVALUATIONS, COLLECTION_SUBMISSIONS, COLLECTION_STUDENTS
+        
+        print(f"\n{'='*70}")
+        print(f"📊 GET /api/teacher/evaluation-results/{submission_id}")
+        print(f"{'='*70}")
+        
+        evaluations_coll = get_collection(COLLECTION_EVALUATIONS)
+        submissions_coll = get_collection(COLLECTION_SUBMISSIONS)
+        students_coll = get_collection(COLLECTION_STUDENTS)
+        
+        # Get evaluation data
+        evaluation = evaluations_coll.find_one({"submission_id": submission_id})
+        
+        if not evaluation:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No evaluation found for submission: {submission_id}"
+            )
+        
+        # Get submission data for student info
+        submission = submissions_coll.find_one({"submission_id": submission_id})
+        
+        # Clean MongoDB _id
+        if "_id" in evaluation:
+            evaluation["_id"] = str(evaluation["_id"])
+        
+        # Add student info if available
+        if submission:
+            student_id = submission.get("student_id")
+            evaluation["student_id"] = student_id
+            
+            # Get student details from students collection
+            if student_id:
+                student = students_coll.find_one({"student_id": student_id})
+                if student:
+                    evaluation["student_name"] = student.get("name")
+                    evaluation["student_roll_number"] = student.get("roll_number")
+                    evaluation["student_class"] = student.get("class_section")
+            
+            # Also check processing metadata for extracted info
+            if not evaluation.get("student_name"):
+                metadata = submission.get("processing_metadata", {})
+                evaluation["student_name"] = metadata.get("student_name")
+        
+        return SuccessResponse(
+            status=ResponseStatus.SUCCESS,
+            message="Evaluation results retrieved successfully",
+            data=evaluation
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ Error: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/report-card/{submission_id}", response_model=SuccessResponse)
+async def generate_report_card(submission_id: str):
+    """
+    Generate comprehensive report card with AI feedback
+    
+    Returns:
+    - Student details (name, roll number, class)
+    - Overall score and percentage
+    - Question-wise performance with feedback
+    - Comprehensive AI-generated feedback including:
+      * Overall performance analysis
+      * Strengths identified
+      * Areas for improvement
+      * Specific recommendations
+      * Personalized encouragement
+    """
+    try:
+        from app.database import get_collection
+        from app.schemas.db_schemas import COLLECTION_EVALUATIONS, COLLECTION_SUBMISSIONS, COLLECTION_STUDENTS, COLLECTION_TESTS
+        from app.services.gpt_vision_service import get_gpt_vision_service
+        
+        print(f"\n{'='*70}")
+        print(f"📊 Generating Report Card for: {submission_id}")
+        print(f"{'='*70}")
+        
+        evaluations_coll = get_collection(COLLECTION_EVALUATIONS)
+        submissions_coll = get_collection(COLLECTION_SUBMISSIONS)
+        students_coll = get_collection(COLLECTION_STUDENTS)
+        tests_coll = get_collection(COLLECTION_TESTS)
+        
+        # Get all data
+        evaluation = evaluations_coll.find_one({"submission_id": submission_id})
+        if not evaluation:
+            raise HTTPException(status_code=404, detail="Evaluation not found")
+            
+        submission = submissions_coll.find_one({"submission_id": submission_id})
+        test = tests_coll.find_one({"test_id": evaluation.get("test_id")})
+        
+        # Get student info
+        student_info = {}
+        if submission and submission.get("student_id"):
+            student = students_coll.find_one({"student_id": submission["student_id"]})
+            if student:
+                student_info = {
+                    "name": student.get("name", "Unknown"),
+                    "roll_number": student.get("roll_number", "N/A"),
+                    "class_section": student.get("class_section", "N/A")
+                }
+        
+        # Generate comprehensive feedback using GPT
+        gpt_service = get_gpt_vision_service()
+        
+        feedback_prompt = f"""
+You are an experienced teacher reviewing a student's test performance. Generate a comprehensive, encouraging, and constructive report.
+
+Student: {student_info.get('name', 'Unknown')}
+Class: {student_info.get('class_section', 'N/A')}
+Subject: {test.get('subject', 'General') if test else 'General'}
+Score: {evaluation.get('total_final_score', 0)}/{evaluation.get('total_max_marks', 0)} ({evaluation.get('percentage', 0)}%)
+
+Question-wise Performance:
+{chr(10).join([f"Q{ans['question_number']}: {ans['final_score']}/{ans['max_marks']} - {ans['ai_justification'][:100]}..." for ans in evaluation.get('answer_evaluations', [])])}
+
+Generate a comprehensive report with these sections:
+
+1. **Overall Performance**: Brief summary of the student's performance
+2. **Strengths**: 2-3 specific strengths demonstrated
+3. **Areas for Improvement**: 2-3 specific areas that need work
+4. **Recommendations**: 3-4 actionable steps for improvement
+5. **Encouragement**: Personalized motivational message
+
+Be specific, constructive, and encouraging. Use the student's name. Keep it concise but meaningful.
+
+Return as JSON:
+{{
+  "overall_performance": "...",
+  "strengths": ["...", "..."],
+  "areas_for_improvement": ["...", "..."],
+  "recommendations": ["...", "..."],
+  "encouragement": "..."
+}}
+"""
+        
+        # Use OpenAI client directly for text generation
+        import openai
+        import json
+        import re
+        from app.config import get_settings
+        
+        settings = get_settings()
+        client = openai.AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+        
+        response = await client.chat.completions.create(
+            model=settings.GPT_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": "You are an expert teacher providing comprehensive feedback on student performance."
+                },
+                {
+                    "role": "user",
+                    "content": feedback_prompt
+                }
+            ],
+            temperature=0.7,
+            max_tokens=1000
+        )
+        
+        # Extract content from response
+        content = response.choices[0].message.content
+        
+        # Strip markdown code blocks if present
+        content = re.sub(r'^```json\s*', '', content)
+        content = re.sub(r'\s*```$', '', content)
+        
+        comprehensive_feedback = json.loads(content)
+        
+        # Build report card
+        report_card = {
+            "submission_id": submission_id,
+            "student": student_info,
+            "test": {
+                "test_id": evaluation.get("test_id"),
+                "subject": test.get("subject") if test else "General",
+                "test_name": test.get("test_name") if test else "Test",
+                "total_marks": evaluation.get("total_max_marks", 0)
+            },
+            "performance": {
+                "total_score": evaluation.get("total_final_score", 0),
+                "total_max_marks": evaluation.get("total_max_marks", 0),
+                "percentage": evaluation.get("percentage", 0),
+                "status": "Pass" if evaluation.get("percentage", 0) >= 40 else "Needs Improvement"
+            },
+            "question_wise_analysis": [
+                {
+                    "question_number": ans["question_number"],
+                    "question": ans["question_text"],
+                    "score": ans["final_score"],
+                    "max_marks": ans["max_marks"],
+                    "percentage": (ans["final_score"] / ans["max_marks"] * 100) if ans["max_marks"] > 0 else 0,
+                    "feedback": ans["ai_justification"],
+                    "confidence": ans["confidence_level"]
+                }
+                for ans in evaluation.get("answer_evaluations", [])
+            ],
+            "comprehensive_feedback": comprehensive_feedback,
+            "generated_at": datetime.utcnow().isoformat()
+        }
+        
+        print(f"✓ Report card generated successfully")
+        
+        return SuccessResponse(
+            status=ResponseStatus.SUCCESS,
+            message="Report card generated successfully",
+            data=report_card
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ Error: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/evaluations", response_model=SuccessResponse)
+async def get_evaluations(
     test_id: Optional[str] = Query(None, description="Filter by test ID"),
     priority: Optional[str] = Query(
         None,
         description="Filter by priority (high/medium/low)",
-        regex="^(high|medium|low)$"
+        regex="^(high|medium/low)$"
     ),
     limit: int = Query(50, ge=1, le=100, description="Items per page"),
     offset: int = Query(0, ge=0, description="Pagination offset")
 ):
     """
-    Get prioritized review queue for teacher
+    Get prioritized evaluations queue for teacher
     
     Returns answers that need teacher review, sorted by priority.
     
@@ -68,12 +305,12 @@ async def get_review_queue(
     
     **Example:**
     ```bash
-    curl "http://localhost:8000/api/teacher/review-queue?priority=high&limit=10"
+    curl "http://localhost:8000/api/teacher/evaluations?priority=high&limit=10"
     ```
     """
     try:
         print(f"\n{'='*70}")
-        print("📋 GET /api/teacher/review-queue")
+        print("📋 GET /api/teacher/evaluations")
         print(f"{'='*70}")
         
         result = await teacher_service.get_review_queue(
@@ -360,24 +597,58 @@ async def get_teacher_dashboard_stats(
     ```
     """
     try:
+        from app.database import get_collection
+        from app.schemas.db_schemas import COLLECTION_TESTS, COLLECTION_SUBMISSIONS
+        
         print(f"\n{'='*70}")
         print("📊 GET /api/teacher/stats/summary")
         print(f"{'='*70}")
         
-        # Get review queue counts
-        review_data = await teacher_service.get_review_queue(
+        tests_coll = get_collection(COLLECTION_TESTS)
+        submissions_coll = get_collection(COLLECTION_SUBMISSIONS)
+        
+        # Get evaluations queue counts
+        evaluations_data = await teacher_service.get_review_queue(
             test_id=test_id,
             limit=1  # We only need counts
         )
         
+        # Get total tests count
+        test_query = {}
+        if test_id:
+            test_query["test_id"] = test_id
+        total_tests = tests_coll.count_documents(test_query)
+        
+        # Get submissions count
+        submission_query = {}
+        if test_id:
+            submission_query["test_id"] = test_id
+        total_submissions = submissions_coll.count_documents(submission_query)
+        
+        # Calculate average score from completed submissions
+        completed_submissions = list(submissions_coll.find(
+            {**submission_query, "processing_status": "completed", "percentage": {"$exists": True}},
+            {"percentage": 1}
+        ).limit(100))
+        
+        average_score = None
+        if completed_submissions:
+            avg = sum(s.get("percentage", 0) for s in completed_submissions) / len(completed_submissions)
+            average_score = round(avg, 1)
+        
         summary = {
-            "total_review_items": review_data["total_items"],
-            "high_priority": review_data["high_priority"],
-            "medium_priority": review_data["medium_priority"],
-            "low_priority": review_data["low_priority"],
+            "total_tests": total_tests,
+            "pending_reviews": evaluations_data["total_items"],
+            "total_submissions": total_submissions,
+            "average_score": average_score,
+            "high_priority": evaluations_data["high_priority"],
+            "medium_priority": evaluations_data["medium_priority"],
+            "low_priority": evaluations_data["low_priority"],
             "last_updated": datetime.utcnow().isoformat(),
             "test_filter": test_id
         }
+        
+        print(f"✓ Stats: {total_tests} tests, {total_submissions} submissions, {evaluations_data['total_items']} pending reviews")
         
         return SuccessResponse(
             status=ResponseStatus.SUCCESS,
@@ -387,6 +658,8 @@ async def get_teacher_dashboard_stats(
         
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
 

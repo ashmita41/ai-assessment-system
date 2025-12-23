@@ -235,33 +235,34 @@ class CheatingDetector:
         - Provides overall integrity assessment
         - More efficient than individual checks
         """
+        import asyncio
+        
         print(f"\n{'='*70}")
-        print(f"🔍 Cheating Detection Started")
+        print(f"🔍 Cheating Detection Started (CONCURRENT)")
         print(f"{'='*70}")
         print(f"Total questions to analyze: {len(answers)}")
+        print(f"⚡ Analyzing all {len(answers)} answers concurrently...")
         
-        detections = []
-        suspicious_count = 0
-        high_risk_count = 0
-        flagged_questions = []
-        
-        # Analyze each answer
-        for answer_data in answers:
-            detection = await self.detect_cheating(
+        # Create detection tasks for ALL answers simultaneously
+        detection_tasks = [
+            self.detect_cheating(
                 question_number=answer_data["question_number"],
                 question_text=answer_data["question_text"],
                 model_answer=answer_data["model_answer"],
                 student_answer=answer_data["student_answer"]
             )
-            
-            detections.append(detection)
-            
-            if detection.suspicious:
-                suspicious_count += 1
-                flagged_questions.append(detection.question_number)
-            
-            if detection.risk_level == CheatingRisk.HIGH:
-                high_risk_count += 1
+            for answer_data in answers
+        ]
+        
+        # Execute all detections concurrently
+        print(f"🚀 Running {len(detection_tasks)} concurrent cheating analyses...")
+        detections = await asyncio.gather(*detection_tasks)
+        print(f"✓ All {len(detections)} analyses completed!")
+        
+        # Calculate statistics
+        suspicious_count = sum(1 for d in detections if d.suspicious)
+        high_risk_count = sum(1 for d in detections if d.risk_level == CheatingRisk.HIGH)
+        flagged_questions = [d.question_number for d in detections if d.suspicious]
         
         # Determine overall risk level
         if high_risk_count >= 3:
