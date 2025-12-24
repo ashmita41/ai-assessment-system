@@ -11,7 +11,7 @@
 
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Box,
   Container,
@@ -37,6 +37,7 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Snackbar,
 } from '@mui/material';
 import {
   PlayArrow as PlayIcon,
@@ -75,11 +76,18 @@ const Processing = () => {
   } = useSelector((state) => state.processing);
 
   const location = useLocation();
+  const navigate = useNavigate();
   
   // Get submission ID from URL params
   const urlSubmissionId = useMemo(() => {
     const params = new URLSearchParams(location.search);
     return params.get('submission_id') || '';
+  }, [location.search]);
+  
+  // Get test ID from URL params
+  const testId = useMemo(() => {
+    const params = new URLSearchParams(location.search);
+    return params.get('test_id') || '';
   }, [location.search]);
   
   // Initialize state with URL param value (lazy initialization)
@@ -88,10 +96,14 @@ const Processing = () => {
     return params.get('submission_id') || '';
   });
   const [resultsDialogOpen, setResultsDialogOpen] = useState(false);
+  const [toastOpen, setToastOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+  const [toastSeverity, setToastSeverity] = useState('error');
   
   // Use ref to track polling interval and URL param sync
   const pollingIntervalRef = useRef(null);
   const lastUrlIdRef = useRef(submissionId);
+  const hasHandledFailureRef = useRef(false);
 
   // Fetch stats on mount
   useEffect(() => {
@@ -111,6 +123,7 @@ const Processing = () => {
     if (newId && newId !== lastUrlIdRef.current) {
       lastUrlIdRef.current = newId;
       setSubmissionId(newId);
+      hasHandledFailureRef.current = false; // Reset failure flag for new submission
       dispatch(fetchProcessingStatus(newId));
     }
   };
@@ -123,17 +136,83 @@ const Processing = () => {
 
   // Auto-poll status if processing
   useEffect(() => {
+    console.log('🔍 Status changed:', status?.status, 'Submission ID:', status?.submission_id);
+    
     // Clear any existing interval first
     if (pollingIntervalRef.current) {
+      console.log('🧹 Clearing existing polling interval');
       clearInterval(pollingIntervalRef.current);
       pollingIntervalRef.current = null;
     }
 
+    // Stop polling if status is completed or failed
+    if (status?.status === 'completed' || status?.status === 'failed') {
+      console.log(`⏹️ Status is ${status?.status}, not starting polling`);
+      // Handle failed status - show toast and redirect
+      if (status?.status === 'failed' && !hasHandledFailureRef.current) {
+        hasHandledFailureRef.current = true;
+        setToastMessage(status?.error_message || status?.message || 'Processing failed. Please try again.');
+        setToastSeverity('error');
+        setToastOpen(true);
+        
+        // Redirect to evaluation screen after showing toast
+        setTimeout(() => {
+          const redirectUrl = testId 
+            ? `/evaluation-results?submission_id=${status.submission_id}&test_id=${testId}`
+            : `/evaluation-results?submission_id=${status.submission_id}`;
+          navigate(redirectUrl);
+        }, 2000); // Wait 2 seconds before redirect to show toast
+      }
+      return;
+    }
+
     // Only poll if status is processing or pending
     if (status?.status === 'processing' || status?.status === 'pending') {
-      const interval = setInterval(() => {
-        if (status?.submission_id) {
-          dispatch(fetchProcessingStatus(status.submission_id));
+      const currentSubmissionId = status?.submission_id;
+      if (!currentSubmissionId) return;
+
+      const interval = setInterval(async () => {
+        try {
+          console.log('🔄 Polling status for:', currentSubmissionId);
+          // Fetch fresh status
+          const result = await dispatch(fetchProcessingStatus(currentSubmissionId));
+          
+          // Check if the action was fulfilled and get the payload
+          if (result.type === 'processing/fetchProcessingStatus/fulfilled') {
+            const freshStatus = result.payload;
+            console.log('📥 Fresh status received:', freshStatus?.status);
+            
+            // Check if we should stop polling based on fresh status
+            if (freshStatus?.status === 'completed' || freshStatus?.status === 'failed') {
+              console.log(`✅ Status is ${freshStatus?.status}, stopping polling`);
+              // Clear interval immediately
+              if (pollingIntervalRef.current) {
+                clearInterval(pollingIntervalRef.current);
+                pollingIntervalRef.current = null;
+              }
+              
+              // Handle failed status
+              if (freshStatus?.status === 'failed' && !hasHandledFailureRef.current) {
+                console.log('❌ Processing failed, showing toast and redirecting...');
+                hasHandledFailureRef.current = true;
+                setToastMessage(freshStatus?.error_message || freshStatus?.message || 'Processing failed. Please try again.');
+                setToastSeverity('error');
+                setToastOpen(true);
+                
+                // Redirect to evaluation screen after showing toast
+                setTimeout(() => {
+                  const redirectUrl = testId 
+                    ? `/evaluation-results?submission_id=${freshStatus.submission_id}&test_id=${testId}`
+                    : `/evaluation-results?submission_id=${freshStatus.submission_id}`;
+                  console.log('🚀 Redirecting to:', redirectUrl);
+                  navigate(redirectUrl);
+                }, 2000);
+              }
+            }
+          }
+        } catch (error) {
+          console.error('Error polling status:', error);
+          // Continue polling on error
         }
       }, 10000); // Poll every 10 seconds
       pollingIntervalRef.current = interval;
@@ -146,13 +225,14 @@ const Processing = () => {
         pollingIntervalRef.current = null;
       }
     };
-  }, [status?.status, status?.submission_id, dispatch]);
+  }, [status?.status, status?.submission_id, status?.error_message, status?.message, dispatch, navigate, testId]);
 
   const handleTriggerProcessing = () => {
     if (!submissionId.trim()) {
       alert('Please enter a submission ID');
       return;
     }
+    hasHandledFailureRef.current = false; // Reset failure flag when starting new processing
     dispatch(triggerProcessing({ submissionId: submissionId.trim(), force: false }))
       .then(() => {
         dispatch(setCurrentSubmission(submissionId.trim()));
@@ -551,6 +631,22 @@ const Processing = () => {
             <Button onClick={() => setResultsDialogOpen(false)}>Close</Button>
           </DialogActions>
         </Dialog>
+
+        {/* Toast Notification */}
+        <Snackbar
+          open={toastOpen}
+          autoHideDuration={6000}
+          onClose={() => setToastOpen(false)}
+          anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+        >
+          <Alert 
+            onClose={() => setToastOpen(false)} 
+            severity={toastSeverity} 
+            sx={{ width: '100%' }}
+          >
+            {toastMessage}
+          </Alert>
+        </Snackbar>
       </Container>
     </Box>
   );

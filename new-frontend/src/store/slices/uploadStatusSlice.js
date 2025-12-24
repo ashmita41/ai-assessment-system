@@ -7,6 +7,52 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { uploadAPI } from '../../api/endpoints';
 
+// Helper function to sanitize payload and remove non-serializable values
+const sanitizePayload = (payload) => {
+  // Handle null/undefined
+  if (payload === null || payload === undefined) {
+    return payload;
+  }
+  
+  // Handle primitives
+  if (typeof payload !== 'object') {
+    return payload;
+  }
+  
+  // Handle File/Blob objects
+  if (payload instanceof File || payload instanceof Blob) {
+    return null; // Remove File/Blob objects
+  }
+  
+  // Handle Date objects (keep them, they're serializable)
+  if (payload instanceof Date) {
+    return payload;
+  }
+  
+  // Handle arrays
+  if (Array.isArray(payload)) {
+    return payload.map(sanitizePayload);
+  }
+  
+  // Handle objects
+  const sanitized = {};
+  for (const [key, value] of Object.entries(payload)) {
+    // Skip File/Blob objects
+    if (value instanceof File || value instanceof Blob) {
+      continue;
+    }
+    
+    // Recursively sanitize nested objects
+    if (value !== null && typeof value === 'object') {
+      sanitized[key] = sanitizePayload(value);
+    } else {
+      sanitized[key] = value;
+    }
+  }
+  
+  return sanitized;
+};
+
 // ============================================================================
 // Async Thunks - API Calls
 // ============================================================================
@@ -113,7 +159,9 @@ const uploadStatusSlice = createSlice({
       })
       .addCase(fetchTestUploadStatus.fulfilled, (state, action) => {
         state.testUploadStatusLoading = false;
-        state.testUploadStatus = action.payload;
+        // Sanitize payload to remove non-serializable values (File objects)
+        const sanitizedPayload = sanitizePayload(action.payload);
+        state.testUploadStatus = sanitizedPayload;
       })
       .addCase(fetchTestUploadStatus.rejected, (state, action) => {
         state.testUploadStatusLoading = false;

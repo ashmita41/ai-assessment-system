@@ -72,6 +72,12 @@ const EvaluationResults = () => {
   const [overriding, setOverriding] = useState(false);
   const [redirectCountdown, setRedirectCountdown] = useState(null);
 
+  // Polling ref to track polling state
+  const pollingRef = useRef({
+    isActive: false,
+    timeoutId: null,
+  });
+
   // Check if evaluation is complete or failed
   const evaluationIsComplete = processingStatus?.status === 'completed';
   const processingFailed = processingStatus?.status === 'failed';
@@ -80,49 +86,143 @@ const EvaluationResults = () => {
   useEffect(() => {
     if (!submissionId) return;
     
-    let intervalId = null;
-    let isMounted = true;
-
-    const fetchStatus = async () => {
-      // Stop polling if already complete or failed
-      if (isCompleteRef.current || !isMounted) return;
-
-      try {
-        const response = await processingAPI.getProcessingStatus(submissionId);
-        if (!isMounted) return;
-        
-        setProcessingStatus(response);
-        
-        // Mark as complete and stop polling on 'completed' or 'failed'
-        if (response.status === 'completed' || response.status === 'failed') {
-          isCompleteRef.current = true;
-          console.log(`✓ Processing ${response.status}, stopping poll`);
-          if (intervalId) {
-            clearInterval(intervalId);
-            intervalId = null;
-          }
-        }
-        setError(null);
-      } catch (err) {
-        if (!isMounted) return;
-        console.error('Error fetching status:', err);
-        // Don't set error on every poll failure, just log it
-        // Only stop polling after multiple failures
+    // Reset polling state for new submission
+    pollingRef.current.isActive = true;
+    pollingRef.current.timeoutId = null;
+    
+    const stopPolling = () => {
+      pollingRef.current.isActive = false;
+      if (pollingRef.current.timeoutId) {
+        clearTimeout(pollingRef.current.timeoutId);
+        pollingRef.current.timeoutId = null;
+        console.log('🛑 Polling stopped');
       }
     };
-
-    // Initial fetch
-    fetchStatus();
-
-    // Set up polling with 10 second interval (reduced frequency)
-    intervalId = setInterval(fetchStatus, 10000);
-      
-    return () => {
-      isMounted = false;
-      if (intervalId) {
-        clearInterval(intervalId);
-        console.log('✓ Polling cleanup');
+    
+    const fetchStatus = async () => {
+      // Check if polling should continue
+      if (!pollingRef.current.isActive) {
+        console.log('⏸️ Polling is no longer active, skipping fetch');
+        return;
       }
+    
+      try {
+        console.log('🔄 Fetching processing status for:', submissionId);
+        const response = await processingAPI.getProcessingStatus(submissionId);
+        
+        // Check again after async operation
+        if (!pollingRef.current.isActive) {
+          console.log('⏸️ Polling stopped during fetch, aborting');
+          return;
+        }
+        
+        // Extract status data from axios response
+        // Axios response structure: { data: ProcessingStatusResponse, status: 200, ... }
+        // ProcessingStatusResponse: { submission_id, status: 'failed'|'completed'|..., ... }
+        const statusData = response?.data;
+        const processingStatus = statusData?.status;
+        
+        // Debug logging to understand response structure
+        console.log('🔍 Response structure:', {
+          hasResponse: !!response,
+          hasData: !!response?.data,
+          responseKeys: response ? Object.keys(response) : [],
+          statusDataKeys: statusData ? Object.keys(statusData) : [],
+          processingStatus,
+          httpStatus: response?.status, // This is HTTP 200
+        });
+        
+        // Validate we have valid status data
+        if (!statusData || !processingStatus) {
+          console.error('❌ Invalid response - missing status data:', {
+            response,
+            statusData,
+            processingStatus,
+          });
+          // Retry after delay
+          if (pollingRef.current.isActive) {
+            pollingRef.current.timeoutId = setTimeout(fetchStatus, 10000);
+          }
+          return;
+        }
+        
+        // Validate processingStatus is a valid value
+        const validStatuses = ['pending', 'processing', 'completed', 'failed'];
+        if (!validStatuses.includes(processingStatus)) {
+          console.error('❌ Invalid processing status value:', processingStatus);
+          // Retry after delay
+          if (pollingRef.current.isActive) {
+            pollingRef.current.timeoutId = setTimeout(fetchStatus, 10000);
+          }
+          return;
+        }
+        
+        console.log('📥 Status received:', {
+          processingStatus,
+          submissionId: statusData?.submission_id,
+          progress: statusData?.progress_percentage,
+          errorMessage: statusData?.error_message,
+        });
+        
+        // Validate we have a valid status
+        if (!processingStatus) {
+          console.error('❌ No processing status in response:', statusData);
+          // Retry after delay
+          if (pollingRef.current.isActive) {
+            pollingRef.current.timeoutId = setTimeout(fetchStatus, 10000);
+          }
+          return;
+        }
+        
+        // Update state with fresh status
+        setProcessingStatus(statusData);
+        setError(null);
+        
+        // Check if we should stop polling
+        if (processingStatus === 'completed' || processingStatus === 'failed') {
+          console.log(`✅ Processing ${processingStatus.toUpperCase()}, stopping polling`);
+          stopPolling();
+          
+          // Handle failed status
+          if (processingStatus === 'failed') {
+            const errorMsg = statusData.error_message || statusData.message || 'Processing failed. Please try again.';
+            console.log('❌ Processing failed:', errorMsg);
+            setError(errorMsg);
+            // Note: Toast and redirect can be added here if needed
+          }
+          
+          return; // Exit - don't schedule another poll
+        }
+        
+        // Status is still processing/pending - schedule next poll
+        if (pollingRef.current.isActive) {
+          console.log(`⏳ Status: ${processingStatus}, scheduling next poll in 10s...`);
+          pollingRef.current.timeoutId = setTimeout(fetchStatus, 10000);
+        }
+        
+      } catch (err) {
+        // Check if polling should continue after error
+        if (!pollingRef.current.isActive) {
+          console.log('⏸️ Polling stopped, not retrying after error');
+          return;
+        }
+        
+        console.error('❌ Error fetching status:', err);
+        setError(err.message || 'Failed to fetch processing status');
+        
+        // Retry on error (with exponential backoff could be added here)
+        pollingRef.current.timeoutId = setTimeout(fetchStatus, 10000);
+      }
+    };
+  
+    // Start polling
+    console.log('🚀 Starting status polling for submission:', submissionId);
+    fetchStatus();
+      
+    // Cleanup function
+    return () => {
+      console.log('🧹 Cleaning up polling for submission:', submissionId);
+      stopPolling();
     };
   }, [submissionId]);
 
