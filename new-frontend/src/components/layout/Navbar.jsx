@@ -42,6 +42,7 @@ import {
   Person,
   Quiz as QuizIcon,
   Folder as FolderIcon,
+  LaptopChromebook as LaptopChromebookIcon,
 } from '@mui/icons-material';
 import { switchRole } from '../../store/slices/authSlice';
 
@@ -61,7 +62,7 @@ const Navbar = () => {
         { path: '/tests', label: 'Tests', icon: <QuizIcon /> },
         { path: '/upload', label: 'Upload', icon: <UploadIcon /> },
         { path: '/evaluations', label: 'Evaluations', icon: <AssignmentIcon /> },
-        { path: '/processing', label: 'Processing', icon: <AnalyticsIcon /> },
+        // { path: '/processing', label: 'Processing', icon: <AnalyticsIcon /> },
       ];
     } else {
       // Minimal navigation for students
@@ -151,12 +152,12 @@ const Navbar = () => {
       <AppBar position="sticky" elevation={1} sx={{ bgcolor: 'background.paper', color: 'text.primary' }}>
         <Toolbar>
           {/* Logo */}
-          <Box component={Link} to="/" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, textDecoration: 'none', color: 'inherit', mr: 4 }}>
-            <Avatar sx={{ bgcolor: 'primary.main', width: 40, height: 40 }}>
-              AI
-            </Avatar>
+          <Box component={Link} to="/" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, textDecoration: 'none', color: 'inherit', mr: 8 }}>
+            <IconButton edge="start" color="inherit" aria-label="logo" sx={{ mr: -0.5 }}>
+              <LaptopChromebookIcon />
+            </IconButton>
             <Typography variant="h6" component="div" sx={{ fontWeight: 700, display: { xs: 'none', sm: 'block' } }}>
-              Assessment System
+              Saathi.AI
             </Typography>
           </Box>
 

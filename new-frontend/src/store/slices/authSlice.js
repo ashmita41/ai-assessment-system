@@ -11,7 +11,7 @@ const authSlice = createSlice({
   initialState: {
     user: {
       id: 'teacher_001',
-      name: 'Dr. Smith',
+      name: 'Ashmita',
       role: 'teacher', // 'teacher' or 'student'
       email: 'teacher@school.edu',
     },
