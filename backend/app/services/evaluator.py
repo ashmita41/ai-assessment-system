@@ -11,7 +11,7 @@ Key Features:
 - Confidence assessment for each evaluation
 - Batch processing support
 
-Author: AI Assessment System
+Author: Saathi AI Team
 Date: December 22, 2025
 """
 

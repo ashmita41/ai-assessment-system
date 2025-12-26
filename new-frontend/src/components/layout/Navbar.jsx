@@ -156,7 +156,7 @@ const Navbar = () => {
               AI
             </Avatar>
             <Typography variant="h6" component="div" sx={{ fontWeight: 700, display: { xs: 'none', sm: 'block' } }}>
-              Assessment System
+              Saathi AI
             </Typography>
           </Box>
 

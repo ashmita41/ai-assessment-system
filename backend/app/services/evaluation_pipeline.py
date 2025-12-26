@@ -903,7 +903,7 @@ class EvaluationPipeline:
         
         # Align answers with questions
         print(f"  🎯 Aligning answers with questions...")
-        aligned_answers = self.aligner.align_answers(extracted_answers, test.get("question_structure", []))
+        aligned_answers = self.answer_aligner.align_answers(extracted_answers, test.get("question_structure", []))
         print(f"  ✓ Aligned {len(aligned_answers.aligned_answers)} answers")
         
         # Prepare evaluation data

@@ -8,7 +8,7 @@ This module defines data models for AI-powered answer evaluation including:
 - Confidence scoring
 - Performance analytics
 
-These models are the core of the AI assessment system:
+These models are the core of Saathi AI:
 1. Store AI-generated scores and feedback
 2. Track confidence levels for teacher review
 3. Log teacher modifications

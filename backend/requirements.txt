@@ -1,4 +1,4 @@
-# AI Assessment System - Python Dependencies
+# Saathi AI - Python Dependencies
 # Created: December 21, 2025
 # Python Version: 3.10+
 

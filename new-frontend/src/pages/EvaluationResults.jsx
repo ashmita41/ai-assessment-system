@@ -57,12 +57,14 @@ const EvaluationResults = () => {
 
   // Use ref to track completion without triggering re-renders
   const isCompleteRef = useRef(false);
+  const redirectInitiatedRef = useRef(false);
 
   // State
   const [processingStatus, setProcessingStatus] = useState(null);
   const [evaluationData, setEvaluationData] = useState(null);
-  const [evaluationLoading, setEvaluationLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [redirecting, setRedirecting] = useState(false);
+  const [redirectCountdown, setRedirectCountdown] = useState(3);
 
   // Review dialog state
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
@@ -70,7 +72,6 @@ const EvaluationResults = () => {
   const [newScore, setNewScore] = useState('');
   const [teacherComment, setTeacherComment] = useState('');
   const [overriding, setOverriding] = useState(false);
-  const [redirectCountdown, setRedirectCountdown] = useState(null);
 
   // Check if evaluation is complete or failed
   const evaluationIsComplete = processingStatus?.status === 'completed';
@@ -91,12 +92,14 @@ const EvaluationResults = () => {
         const response = await processingAPI.getProcessingStatus(submissionId);
         if (!isMounted) return;
         
-        setProcessingStatus(response);
+        // Extract data from axios response
+        const statusData = response.data || response;
+        setProcessingStatus(statusData);
         
         // Mark as complete and stop polling on 'completed' or 'failed'
-        if (response.status === 'completed' || response.status === 'failed') {
+        if (statusData.status === 'completed' || statusData.status === 'failed') {
           isCompleteRef.current = true;
-          console.log(`✓ Processing ${response.status}, stopping poll`);
+          console.log(`✓ Processing ${statusData.status}, stopping poll`);
           if (intervalId) {
             clearInterval(intervalId);
             intervalId = null;
@@ -126,40 +129,18 @@ const EvaluationResults = () => {
     };
   }, [submissionId]);
 
-  // Fetch evaluation results when complete
+  // Redirect to report-card when status becomes "completed"
   useEffect(() => {
-    if (!evaluationIsComplete || !submissionId) return;
+    if (!evaluationIsComplete || !submissionId || !testId || redirectInitiatedRef.current) return;
 
-    const fetchEvaluation = async () => {
-      try {
-        setEvaluationLoading(true);
-        const response = await teacherAPI.getEvaluationResults(submissionId);
-        setEvaluationData(response);
-        setError(null);
-        
-        // Smooth scroll to top when results appear
-        setTimeout(() => {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }, 100);
-      } catch (err) {
-        setError(err.message || 'Failed to fetch evaluation results');
-      } finally {
-        setEvaluationLoading(false);
-      }
-    };
-
-    fetchEvaluation();
-  }, [evaluationIsComplete, submissionId]);
-
-  // Auto-redirect to Report Card after evaluation completes
-  useEffect(() => {
-    if (!evaluationData || !submissionId || !testId) return;
-
-    // Start countdown from 3
+    // Mark redirect as initiated to prevent multiple redirects
+    redirectInitiatedRef.current = true;
+    setRedirecting(true);
     setRedirectCountdown(3);
-    console.log('✓ Evaluation complete! Redirecting to report card in 3 seconds...');
-    
-    // Update countdown every second
+
+    console.log('✓ Processing completed! Redirecting to report card...');
+
+    // Countdown timer
     const countdownInterval = setInterval(() => {
       setRedirectCountdown((prev) => {
         if (prev <= 1) {
@@ -180,7 +161,7 @@ const EvaluationResults = () => {
       clearTimeout(redirectTimer);
       clearInterval(countdownInterval);
     };
-  }, [evaluationData, submissionId, testId, navigate]);
+  }, [evaluationIsComplete, submissionId, testId, navigate]);
 
   // Note: Class performance can be viewed by clicking "View Full Class Performance" button
 
@@ -338,26 +319,33 @@ const EvaluationResults = () => {
     );
   }
 
-  // Evaluation Loading (Fetching Results)
-  if (evaluationLoading) {
+  // Evaluation Complete - Show redirecting UI when status is completed
+  if (evaluationIsComplete && redirecting) {
     return (
       <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', py: 4 }}>
         <Container maxWidth="lg">
-          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh', gap: 3 }}>
-            <CheckIcon sx={{ fontSize: 100, color: 'success.main' }} />
-            <Typography variant="h4" fontWeight="bold" color="success.main">
-              ✅ Evaluation Complete!
-            </Typography>
-            <Typography variant="h6" color="text.secondary">
-              Loading results...
-            </Typography>
-            {redirectCountdown !== null && redirectCountdown > 0 && (
-              <Typography variant="h5" color="primary.main" sx={{ mt: 2 }}>
-                Redirecting to Report Card in {redirectCountdown}...
-              </Typography>
-            )}
-            <CircularProgress size={40} />
-          </Box>
+          <Card elevation={3}>
+            <CardContent>
+              <Box sx={{ textAlign: 'center', py: 8 }}>
+                <CompletedIcon sx={{ fontSize: 100, color: 'success.main', mb: 3 }} />
+                <Typography variant="h4" fontWeight="bold" color="success.main" gutterBottom>
+                  ✅ Evaluation Complete!
+                </Typography>
+                <Typography variant="h6" color="text.secondary" sx={{ mb: 4 }}>
+                  Your submission has been processed successfully.
+                </Typography>
+                <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                  <CircularProgress size={40} sx={{ mt: 2 }} />
+                  <Typography variant="h5" color="primary.main" sx={{ mt: 2 }}>
+                    Redirecting to report card in {redirectCountdown}...
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Please wait while we prepare your results
+                  </Typography>
+                </Box>
+              </Box>
+            </CardContent>
+          </Card>
         </Container>
       </Box>
     );
@@ -758,25 +746,26 @@ const EvaluationResults = () => {
         </Card>
 
         {/* Action Buttons */}
-        <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center', mb: 4 }}>
+        <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center', mb: 4, flexWrap: 'wrap' }}>
+          <Button
+            variant="contained"
+            color="primary"
+            size="large"
+            startIcon={<SchoolIcon />}
+            onClick={() => navigate(`/student-results?submission_id=${submissionId}&test_id=${testId}`)}
+            sx={{ fontSize: '1.1rem', py: 1.5 }}
+          >
+            Click here to view results
+          </Button>
           {testId && (
             <Button
-              variant="contained"
+              variant="outlined"
               size="large"
               onClick={() => navigate(`/class-performance?test_id=${testId}`)}
             >
               View Full Class Performance
             </Button>
           )}
-          <Button
-            variant="contained"
-            color="success"
-            size="large"
-            startIcon={<SchoolIcon />}
-            onClick={() => navigate(`/report-card?submission_id=${submissionId}`)}
-          >
-            Generate Report Card
-          </Button>
         </Box>
 
         {/* Review Dialog */}

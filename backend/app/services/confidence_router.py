@@ -10,7 +10,7 @@ Key Features:
 - Teacher review queue management
 - Statistical analysis of confidence distribution
 
-Author: AI Assessment System
+Author: Saathi AI Team
 Date: December 22, 2025
 """
 

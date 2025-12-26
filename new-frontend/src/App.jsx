@@ -20,6 +20,7 @@ import ClassPerformance from './pages/ClassPerformance';
 import StudentPerformance from './pages/StudentPerformance';
 import EvaluationResults from './pages/EvaluationResults';
 import ReportCard from './pages/ReportCard';
+import StudentResults from './pages/StudentResults';
 
 function App() {
   return (
@@ -36,6 +37,7 @@ function App() {
               <Route path="/processing" element={<Processing />} />
               <Route path="/evaluations" element={<Evaluations />} />
               <Route path="/evaluation-results" element={<EvaluationResults />} />
+              <Route path="/student-results" element={<StudentResults />} />
               <Route path="/report-card" element={<ReportCard />} />
               <Route path="/class-performance" element={<ClassPerformance />} />
               <Route path="/student-performance" element={<StudentPerformance />} />

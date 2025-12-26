@@ -74,7 +74,7 @@ const Footer = () => {
                 AI
               </Box>
               <Typography variant="h6" sx={{ color: 'white', fontWeight: 'bold' }}>
-                Assessment
+                Saathi AI
               </Typography>
             </Box>
             <Typography variant="body2" sx={{ mb: 2, color: 'grey.400' }}>
@@ -214,7 +214,7 @@ const Footer = () => {
           }}
         >
           <Typography variant="body2" sx={{ color: 'grey.400' }}>
-            © {currentYear} AI Assessment System. All rights reserved.
+            © {currentYear} Saathi AI. All rights reserved.
           </Typography>
           <Box sx={{ display: 'flex', gap: 3 }}>
             <MuiLink

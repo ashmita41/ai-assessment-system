@@ -14,7 +14,7 @@ Why separate student models?
 - Focus on feedback and learning, not evaluation process
 - Simpler, student-friendly structure
 
-Author: AI Assessment System
+Author: Saathi AI Team
 Date: December 22, 2025
 """
 

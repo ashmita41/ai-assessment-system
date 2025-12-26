@@ -11,7 +11,7 @@ This module provides REST API endpoints for:
 
 All endpoints return consistent APIResponse format with proper error handling.
 
-Author: AI Assessment System
+Author: Saathi AI Team
 Date: December 22, 2025
 """
 

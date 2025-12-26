@@ -13,7 +13,7 @@ Why we need this:
 - Enables reusability across different interfaces
 - Centralizes teacher-specific operations
 
-Author: AI Assessment System
+Author: Saathi AI Team
 Date: December 22, 2025
 """
 

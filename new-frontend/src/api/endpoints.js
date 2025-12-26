@@ -14,6 +14,7 @@ export const teacherAPI = {
   // Evaluations Queue (formerly review-queue)
   getReviewQueue: (params = {}) => axiosClient.get('/api/teacher/evaluations', { params }),
   getEvaluationResults: (submissionId) => axiosClient.get(`/api/teacher/evaluation-results/${submissionId}`),
+  getSubmissionStudents: (submissionId) => axiosClient.get(`/api/teacher/submission-students/${submissionId}`),
   getReportCard: (submissionId) => axiosClient.get(`/api/teacher/report-card/${submissionId}`),
   overrideScore: (data) => axiosClient.post('/api/teacher/override-score', data),
   bulkOverrideScores: (data) => axiosClient.post('/api/teacher/bulk-override', data),

@@ -1,5 +1,5 @@
 """
-Configuration Management for AI Assessment System
+Configuration Management for Saathi AI
 
 This module handles all configuration and environment variables using Pydantic Settings.
 Pydantic Settings provides:

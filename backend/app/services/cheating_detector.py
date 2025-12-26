@@ -11,7 +11,7 @@ Key Features:
 - Off-topic content identification
 - Similarity pattern analysis
 
-Author: AI Assessment System
+Author: Saathi AI Team
 Date: December 22, 2025
 """
 

@@ -1,7 +1,7 @@
 """
 MongoDB Database Schemas
 
-This module documents the MongoDB collection schemas used in the AI Assessment System.
+This module documents the MongoDB collection schemas used in Saathi AI.
 While MongoDB is schema-less, defining expected schemas helps with:
 1. Documentation: Clear understanding of data structure
 2. Validation: Optional schema validation can be enabled

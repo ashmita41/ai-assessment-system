@@ -10,7 +10,7 @@ This module defines all Pydantic models for teacher-facing APIs including:
 These models ensure type-safe data exchange between the teacher dashboard
 and the backend API.
 
-Author: AI Assessment System
+Author: Saathi AI Team
 Date: December 22, 2025
 """
 

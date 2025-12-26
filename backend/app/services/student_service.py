@@ -15,7 +15,7 @@ Why we need this:
 - Filters data appropriately for student view (hides teacher-only info)
 - Enables reusability and testing
 
-Author: AI Assessment System
+Author: Saathi AI Team
 Date: December 22, 2025
 """
 

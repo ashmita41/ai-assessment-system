@@ -10,7 +10,7 @@ This module provides REST API endpoints for:
 
 All endpoints return consistent APIResponse format with proper error handling.
 
-Author: AI Assessment System
+Author: Saathi AI Team
 Date: December 22, 2025
 """
 
@@ -104,6 +104,170 @@ async def get_evaluation_results(submission_id: str):
             status=ResponseStatus.SUCCESS,
             message="Evaluation results retrieved successfully",
             data=evaluation
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ Error: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/submission-students/{submission_id}", response_model=SuccessResponse)
+async def get_submission_students(submission_id: str):
+    """
+    Get all students (child submissions) for a parent submission
+    
+    Returns list of students with their submission IDs, names, scores, and percentages.
+    Useful for displaying student cards when a submission contains multiple students.
+    
+    **Use Case:**
+    When a parent submission contains multiple students, get all child submissions
+    to display them as cards for individual report card viewing.
+    
+    **Example:**
+    ```bash
+    curl http://localhost:8000/api/teacher/submission-students/sub_694b7b21a28ea10e42a13d65
+    ```
+    """
+    try:
+        from app.database import get_collection
+        from app.schemas.db_schemas import COLLECTION_EVALUATIONS, COLLECTION_SUBMISSIONS, COLLECTION_STUDENTS
+        
+        print(f"\n{'='*70}")
+        print(f"📊 GET /api/teacher/submission-students/{submission_id}")
+        print(f"{'='*70}")
+        
+        submissions_coll = get_collection(COLLECTION_SUBMISSIONS)
+        evaluations_coll = get_collection(COLLECTION_EVALUATIONS)
+        students_coll = get_collection(COLLECTION_STUDENTS)
+        
+        # Get parent submission
+        parent_submission = submissions_coll.find_one({"submission_id": submission_id})
+        if not parent_submission:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Submission not found: {submission_id}"
+            )
+        
+        # Check if this is a multi-student submission
+        child_submission_ids = parent_submission.get("child_submissions", [])
+        is_multi_student = parent_submission.get("is_multi_student", False)
+        
+        students_data = []
+        
+        # If multi-student, get all child submissions
+        if is_multi_student and child_submission_ids:
+            for child_submission_id in child_submission_ids:
+                child_submission = submissions_coll.find_one({"submission_id": child_submission_id})
+                if not child_submission:
+                    continue
+                
+                student_id = child_submission.get("student_id")
+                evaluation = evaluations_coll.find_one({"submission_id": child_submission_id})
+                
+                # Get student details
+                student_name = None
+                student_roll = None
+                student_class = None
+                
+                if student_id:
+                    student = students_coll.find_one({"student_id": student_id})
+                    if student:
+                        student_name = student.get("name")
+                        student_roll = student.get("roll_number")
+                        student_class = student.get("class_section")
+                
+                # Also check processing metadata
+                if not student_name:
+                    metadata = child_submission.get("processing_metadata", {})
+                    student_name = metadata.get("student_name")
+                    student_roll = metadata.get("roll_number")
+                
+                # Get scores from evaluation
+                total_score = None
+                max_marks = None
+                percentage = None
+                
+                if evaluation:
+                    total_score = evaluation.get("total_final_score") or evaluation.get("total_ai_score")
+                    max_marks = evaluation.get("total_max_marks")
+                    percentage = evaluation.get("percentage")
+                
+                # Also check submission for scores
+                if total_score is None:
+                    total_score = child_submission.get("ai_score")
+                    max_marks = child_submission.get("max_marks")
+                    percentage = child_submission.get("percentage")
+                
+                students_data.append({
+                    "submission_id": child_submission_id,
+                    "student_id": student_id,
+                    "student_name": student_name or "Unknown",
+                    "roll_number": student_roll or "N/A",
+                    "class_section": student_class or "N/A",
+                    "total_score": total_score or 0,
+                    "max_marks": max_marks or 0,
+                    "percentage": percentage or 0
+                })
+        else:
+            # Single student submission - return parent submission info
+            student_id = parent_submission.get("student_id")
+            evaluation = evaluations_coll.find_one({"submission_id": submission_id})
+            
+            # Get student details
+            student_name = None
+            student_roll = None
+            student_class = None
+            
+            if student_id:
+                student = students_coll.find_one({"student_id": student_id})
+                if student:
+                    student_name = student.get("name")
+                    student_roll = student.get("roll_number")
+                    student_class = student.get("class_section")
+            
+            # Check processing metadata
+            if not student_name:
+                metadata = parent_submission.get("processing_metadata", {})
+                student_name = metadata.get("student_name")
+                student_roll = metadata.get("roll_number")
+            
+            # Get scores
+            total_score = None
+            max_marks = None
+            percentage = None
+            
+            if evaluation:
+                total_score = evaluation.get("total_final_score") or evaluation.get("total_ai_score")
+                max_marks = evaluation.get("total_max_marks")
+                percentage = evaluation.get("percentage")
+            
+            if total_score is None:
+                total_score = parent_submission.get("ai_score")
+                max_marks = parent_submission.get("max_marks")
+                percentage = parent_submission.get("percentage")
+            
+            students_data.append({
+                "submission_id": submission_id,
+                "student_id": student_id,
+                "student_name": student_name or "Unknown",
+                "roll_number": student_roll or "N/A",
+                "class_section": student_class or "N/A",
+                "total_score": total_score or 0,
+                "max_marks": max_marks or 0,
+                "percentage": percentage or 0
+            })
+        
+        return SuccessResponse(
+            status=ResponseStatus.SUCCESS,
+            message=f"Found {len(students_data)} student(s)",
+            data={
+                "students": students_data,
+                "parent_submission_id": submission_id,
+                "test_id": parent_submission.get("test_id"),
+                "is_multi_student": is_multi_student
+            }
         )
         
     except HTTPException:

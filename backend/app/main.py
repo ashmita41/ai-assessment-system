@@ -1,5 +1,5 @@
 """
-AI Assessment System - FastAPI Application Entry Point
+Saathi AI - FastAPI Application Entry Point
 
 This is the main application file that:
 1. Initializes the FastAPI application
@@ -19,7 +19,7 @@ How to run:
     Development: uvicorn app.main:app --reload --port 8000
     Production:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 
-Author: AI Assessment Team
+Author: Saathi AI Team
 Created: December 21, 2025
 """
 
@@ -62,7 +62,7 @@ async def lifespan(app: FastAPI):
     # STARTUP EVENTS
     # =========================================================================
     print("\n" + "="*70)
-    print("🚀 AI Assessment System Starting...")
+    print("🚀 Saathi AI Starting...")
     print("="*70)
     
     settings = get_settings()
@@ -101,7 +101,7 @@ async def lifespan(app: FastAPI):
     # SHUTDOWN EVENTS
     # =========================================================================
     print("\n" + "="*70)
-    print("🛑 AI Assessment System Shutting Down...")
+    print("🛑 Saathi AI Shutting Down...")
     print("="*70)
     
     # Close database connection
@@ -116,7 +116,7 @@ async def lifespan(app: FastAPI):
 # ============================================================================
 
 app = FastAPI(
-    title="AI Assessment System API",
+    title="Saathi AI API",
     description="""
     AI-powered automated assessment system for handwritten answer sheets.
     
@@ -249,7 +249,7 @@ async def root():
     Provides basic information about the API and links to documentation.
     """
     return {
-        "message": "Welcome to AI Assessment System API",
+        "message": "Welcome to Saathi AI API",
         "version": "1.0.0",
         "documentation": "/docs",
         "health_check": "/health",
